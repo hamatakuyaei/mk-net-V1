@@ -67,6 +67,18 @@ NODE_ID=mknet-2 SEED_URL=wss://node1.example.com/v1/mknet PUBLIC_URL=wss://node2
 
 ## 4. 現行 `mk-net-selfhost` との今後の結合ポイント
 1. **加速度センサー値の流し込み**:
-   - 現行 `firmware/mk-net/adxl335.h` の読み取り値を `int32` マイクロ g（`µg`）へ変換して `mknet_frame_t.accel_ug[3]` にセットする。
+   - 現行 `firmware/mk-net/mk-net.ino`（LSM6DSV16X）および `firmware/mk-net/adxl335.h` の読み取り値を `int32` マイクロ g（`µg`）へ変換して `mknet_frame_t.accel_ug[3]` にセットする。
 2. **下流（`server/engine.js` 等）との接続**:
    - `mknet-ingest` の `ws://127.0.0.1:8080/v1/mknet?role=subscriber` から重複排除済みの統合バイナリストリームを購読し、既存の `shared/intensity.js`（計測震度計算）や Web UI へ流す。
+
+---
+
+## 5. 現行版の接続不安定原因（診断済み・要確認ポイント）
+詳細なやり取りは [CHAT_HISTORY.md](./CHAT_HISTORY.md) を参照。
+
+1. **`firmware/mk-net/mk-net.ino` (L129, L138-141)**: `http.setReuse(true)` 使用時に `code < 0` / `5xx` で `http.end(); client.stop();` が呼ばれず壊れた TLS ソケットを再利用し続ける＋毎秒 6.2 KB JSON のヒープ断片化。
+2. **`server/index.js` (L18)**: Node.js の `keepAliveTimeout`（5 秒）と `cloudflared`（90 秒）のミスマッチによる 502 スパイク（`server.keepAliveTimeout = 95000; server.headersTimeout = 96000;` が必要）。
+3. **1 秒バッチ × 5 秒タイムアウト ＋ 2 秒待機 vs 10 秒オンライン判定**: 1〜2 回の揺らぎで即オフライン化＆キュー破棄連鎖。
+4. **SNTP 補正 vs `batch.startedAt >= cursor.nextAt - 2`**（`worker/observation-service.js` L149）: 時計が 3 ms 戻るだけで `HTTP 400`。
+5. **単一直列キュー（`server/index.js` L30, L58）＋ ホットパスでの `publicRegistry.refresh()`**（`worker/observation-service.js` L86）: 1 リクエストの遅延で全 ESP32 が一斉詰まり。
+
