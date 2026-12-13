@@ -1,6 +1,7 @@
 import './navigation.js';
 import L from 'leaflet';
 import {apiUrl,websocketUrl} from './endpoints.js';
+import {MSG_SAMPLE,ClientIntensityTracker,buildMetadataMap,decodeMknetBinaryFrame,normalizeV2Stations,normalizeV2Waveform} from './v2-client.js';
 import './style.css';
 import { p2pScale, locatePoints, validCoordinate } from './earthquake.js';
 import {rememberEvent,eventKey,activeWarnings,eventText,historyUrl} from './p2p.js';
@@ -14,6 +15,9 @@ const colors=['#b4cddc','#8ac8d1','#69d2b2','#b3db78','#f1d36b','#f4aa61','#ee79
 const color=cls=>colors[classes.indexOf(cls)]||'#7a8a97';
 const time=t=>new Date(t).toLocaleTimeString('ja-JP',{timeZone:'Asia/Tokyo',hour12:false});
 let stations=[],selected=new URL(location.href).searchParams.get('station')||localStorage.getItem('mk-station'),points=[],markers=new Map(),socket,config={},lastWaveAt=0;
+let metadataMap=new Map(),drawScheduled=false;
+const tracker=new ClientIntensityTracker();
+const metadataReady=fetch('/data/stations-metadata.json').then(r=>r.ok?r.json():null).then(d=>{if(d)metadataMap=buildMetadataMap(d);}).catch(()=>{});
 const map=L.map('map',{zoomControl:true}).setView([36.7,137.8],5);
 const liveLayer=L.layerGroup().addTo(map),earthquakeLayer=L.layerGroup();
 let selectedEvent=null,catalogPromise;
@@ -43,7 +47,10 @@ function renderStations(incoming){
   if(old!==select.value){points=[];lastWaveAt=0;drawWave();void loadWave();}renderStatus();
 }
 function renderMarkers(){
-  for(const s of stations){const live=s.status.online&&Date.now()-(s.status.lastSampleAt||0)<10000;const cls=live?s.status.class:null;const markerIcon=L.divIcon({className:'station-marker',html:'<span class="station-dot" aria-hidden="true"></span>',iconSize:[28,28],iconAnchor:[14,14]});
+  for(const s of stations){
+    const live=s.status.online&&Date.now()-(s.status.lastSampleAt||0)<10000;const cls=live?s.status.class:null;
+    if(!Number.isFinite(s.latitude)||!Number.isFinite(s.longitude))continue;
+    const markerIcon=L.divIcon({className:'station-marker',html:'<span class="station-dot" aria-hidden="true"></span>',iconSize:[28,28],iconAnchor:[14,14]});
     let marker=markers.get(s.id);
     if(!marker){marker=L.marker([s.latitude,s.longitude],{icon:markerIcon,keyboard:true,title:s.name}).addTo(liveLayer);marker.on('click',()=>choose(s.id,true));marker.bindTooltip(document.createElement('span'));markers.set(s.id,marker);}
     marker.setLatLng([s.latitude,s.longitude]);const element=marker.getElement();if(element){element.style.setProperty('--color',color(cls));element.querySelector('.station-dot').textContent=live?(cls??'·'):'';}
@@ -51,7 +58,7 @@ function renderMarkers(){
   }
   $('station-count').textContent=`${stations.filter(s=>s.status.online&&Date.now()-(s.status.lastSampleAt||0)<10000).length} / ${stations.length} 地点 稼働`;
 }
-function choose(id,pan=false){selected=id;localStorage.setItem('mk-station',id);$('station-select').value=id;points=[];lastWaveAt=0;panels.open('station');$('station-content').scrollTop=0;if(pan){showLive(false);const s=stations.find(s=>s.id===id);fitMap([[s.latitude,s.longitude]],9);}void loadWave();renderStatus();if(matchMedia('(max-width: 1099px)').matches)$('station-sidebar').scrollIntoView({block:'start'});}
+function choose(id,pan=false){selected=id;localStorage.setItem('mk-station',id);$('station-select').value=id;points=[];lastWaveAt=0;panels.open('station');$('station-content').scrollTop=0;if(pan){showLive(false);const s=stations.find(s=>s.id===id);if(s&&Number.isFinite(s.latitude)&&Number.isFinite(s.longitude))fitMap([[s.latitude,s.longitude]],9);}void loadWave();renderStatus();if(matchMedia('(max-width: 1099px)').matches)$('station-sidebar').scrollIntoView({block:'start'});}
 $('station-select').onchange=e=>choose(e.target.value,true);
 function renderMetadata(s){
   const entries=[['地点名',s?.name],['地域・地点',s?.locationLabel],['地盤増幅率',s?.groundAmplification],['増幅率の出典',s?.groundAmplificationSource],['センサー型番',s?.sensor.model],['測定範囲',s?.sensor.rangeG==null?null:'±'+s.sensor.rangeG+' g'],['サンプルレート',s?.sampleRate==null?null:s.sampleRate+' Hz'],['分解能',s?.sensor.resolutionBits==null?null:s.sensor.resolutionBits+' bit'],['ノイズ密度',s?.sensor.noiseDensityUgSqrtHz==null?null:s.sensor.noiseDensityUgSqrtHz+' µg/√Hz'],['加速度精度',s?.sensor.accuracyMg==null?null:s.sensor.accuracyMg+' mg'],['仕様の補足',s?.sensor.specificationNote],['設置・校正状況',s?.installation],['備考',s?.notes]];
@@ -61,28 +68,78 @@ function renderMetadata(s){
 }
 function renderStatus(){
   const s=stations.find(s=>s.id===selected);renderMetadata(s);if(!s){for(const id of ['coordinates','intensity','instrumental','pga','last-update'])$(id).textContent='—';$('station-badge').textContent='公開観測点なし';$('quality').textContent='表示できる公開観測点がありません';return;}
-  const st=s.status,live=socket?.readyState===WebSocket.OPEN&&st.online&&Date.now()-(st.lastSampleAt||0)<10000;
-  $('coordinates').textContent=`${s.latitude.toFixed(5)}° N / ${s.longitude.toFixed(5)}° E`;
+  const computed=tracker.summary(s.id);
+  const st=computed?{...s.status,...computed,online:s.status.online||computed.online}:s.status;
+  const live=st.online&&Date.now()-(st.lastSampleAt||0)<10000;
+  $('coordinates').textContent=Number.isFinite(s.latitude)&&Number.isFinite(s.longitude)?`${s.latitude.toFixed(5)}° N / ${s.longitude.toFixed(5)}° E`:'位置未登録';
   $('intensity').textContent=live?(st.class??'—'):'—';$('intensity-swatch').style.background=color(live?st.class:null);
   $('instrumental').textContent=live&&Number.isFinite(st.intensity)?st.intensity.toFixed(1):'—';
   $('pga').textContent=live&&Number.isFinite(st.pgaGal)?st.pgaGal.toFixed(2):'—';
   $('last-update').textContent=st.lastSampleAt?time(st.lastSampleAt):'未受信';
-  $('station-badge').textContent=s.demo?'合成波テスト':live?'受信中':'未受信・停止中';
-  $('quality').textContent=!live?'観測データを受信していません':st.clipped?'センサーの測定範囲を超えています。参考値を確認してください。':!st.ready?`集計中 ${Math.floor(st.windowSeconds||0)} / 60 秒 · 通知待機中`:'直近60秒の参考値 · センサー校正未確認';
+  $('station-badge').textContent=s.demo?'合成波テスト':live?'受信中 (v2)':'未受信・停止中';
+  $('quality').textContent=!live?'観測データを受信していません':st.clipped?'センサーの測定範囲を超えています。参考値を確認してください。':!st.ready?`集計中 ${Math.floor(st.windowSeconds||0)} / 60 秒 · ブラウザー計算中`:'直近60秒の参考値 (MK-Net v2) · センサー校正未確認';
+}
+function scheduleDraw(){
+  if(drawScheduled)return;
+  drawScheduled=true;
+  requestAnimationFrame(()=>{drawScheduled=false;trimWave();drawWave();});
 }
 async function loadWave(){
   if(!selected)return;const id=selected;
-  try{const r=await fetch(apiUrl(`/api/v1/stations/${id}/waveform?seconds=30`));if(!r.ok)return;const data=await r.json();if(id!==selected)return;const history=data.batches.flatMap(b=>b.samples.map((p,i)=>({t:b.startedAt+i*1000/b.sampleRate,p})));const merged=new Map([...history,...points].map(p=>[p.t,p]));points=[...merged.values()].sort((a,b)=>a.t-b.t);trimWave();drawWave();}catch{/* Live data continues when available. */}
+  const st=stations.find(s=>s.id===id);
+  try{
+    const r=await fetch(apiUrl(`/v1/waveform?station=${encodeURIComponent(id)}&seconds=60`));
+    if(!r.ok)return;
+    const data=await r.json();if(id!==selected)return;
+    const history=normalizeV2Waveform(data);
+    tracker.seedFromWaveform(id,history,st?.sampleRate||120,st?.sensor?.rangeG||2);
+    const merged=new Map([...history,...points].map(p=>[p.t,p]));
+    points=[...merged.values()].sort((a,b)=>a.t-b.t);
+    trimWave();drawWave();renderStatus();
+  }catch{/* Live data continues when available. */}
 }
 function trimWave(){points=points.filter(p=>p.t>Date.now()-30000).slice(-7200);}
+let lastStationRefresh=0;
 function connect(){
   socket=new WebSocket(websocketUrl);
-  socket.onopen=()=>{$('connection').textContent='ライブ接続';$('connection-dot').style.background='#197a4b';void loadStations();};
-  socket.onmessage=e=>{try{const m=JSON.parse(e.data);if(m.type==='stations')renderStations(m.stations);if(m.type==='samples'){const s=stations.find(s=>s.id===m.stationId);if(s)s.status=m.status;if(m.stationId===selected){points.push(...m.batch.samples.map((p,i)=>({t:m.batch.startedAt+i*1000/m.batch.sampleRate,p})));lastWaveAt=Date.now();trimWave();drawWave();}renderStatus();}}catch{}};
+  socket.binaryType='arraybuffer';
+  socket.onopen=()=>{$('connection').textContent='ライブ接続 (MK-Net v2)';$('connection-dot').style.background='#197a4b';void loadStations();};
+  socket.onmessage=e=>{
+    if(!(e.data instanceof ArrayBuffer))return;
+    const frame=decodeMknetBinaryFrame(e.data);
+    if(!frame||frame.msgType!==MSG_SAMPLE)return;
+    const now=Date.now();
+    const s=stations.find(x=>x.id===frame.stationHex);
+    tracker.pushSample(frame.stationHex,frame.accelGal,now,s?.sampleRate||120,s?.sensor?.rangeG||2);
+    if(s){
+      const summary=tracker.summary(frame.stationHex,now);
+      if(summary)s.status={...s.status,...summary,online:true};
+    }else if(now-lastStationRefresh>3000){
+      lastStationRefresh=now;
+      void loadStations();
+    }
+    if(frame.stationHex===selected){
+      points.push({t:now,p:frame.accelGal});
+      lastWaveAt=now;
+      scheduleDraw();
+    }
+  };
   socket.onclose=()=>{$('connection').textContent='切断 · 再接続中';$('connection-dot').style.background='#666666';renderStatus();setTimeout(connect,3000);};
   socket.onerror=()=>socket.close();
 }
-async function loadStations(){try{const r=await fetch(apiUrl('/api/v1/stations'));if(!r.ok)throw Error();renderStations((await r.json()).stations);}catch{$('connection').textContent='観測サーバー停止中';$('station-select').options[0].textContent='サーバーに接続できません';}}
+async function loadStations(){
+  await metadataReady;
+  try{
+    const r=await fetch(apiUrl('/v1/stations'));
+    if(!r.ok)throw Error();
+    const snapshots=await r.json();
+    renderStations(normalizeV2Stations(snapshots,metadataMap,tracker));
+  }catch{
+    $('connection').textContent='観測サーバー停止中';
+    if($('station-select').options[0])$('station-select').options[0].textContent='サーバーに接続できません';
+  }
+}
+setInterval(()=>{void loadStations();},5000);
 function drawWave(){
   const canvas=$('waveform'),ratio=devicePixelRatio||1,w=canvas.clientWidth,h=canvas.clientHeight;canvas.width=w*ratio;canvas.height=h*ratio;const ctx=canvas.getContext('2d');ctx.scale(ratio,ratio);ctx.clearRect(0,0,w,h);
   if(w<=0||h<=24)return;
@@ -192,7 +249,6 @@ $('enable-push').onclick=async()=>{try{
 }catch(e){$('push-status').textContent=e.message;}};
 $('disable-push').onclick=()=>removePush().then(()=>{$('push-status').textContent='通知を解除しました';}).catch(e=>{$('push-status').textContent=e.message;});
 $('disable-push').hidden=!localStorage.getItem('mk-push');
-void fetch(apiUrl('/api/v1/config')).then(r=>r.json()).then(c=>{config=c;}).catch(()=>{});
 void loadStations();connect();
 if(import.meta.env.DEV&&new URL(location.href).searchParams.get('p2p-preview')==='training'){
   const time=new Date(Date.now()+9*3600000).toISOString().slice(0,19).replace('T',' ').replaceAll('-','/');

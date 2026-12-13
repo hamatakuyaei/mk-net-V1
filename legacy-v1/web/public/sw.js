@@ -11,7 +11,7 @@ self.addEventListener('fetch',event=>{
   const request=event.request,url=new URL(request.url);
   if(request.method!=='GET'||url.origin!==location.origin)return;
   // Never intercept account, telemetry, API or WebSocket requests.
-  if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/internal/')||url.pathname.startsWith('/relay/')||url.pathname==='/ws')return;
+  if(url.pathname.startsWith('/v1/')||url.pathname==='/healthz'||url.pathname==='/metrics'||url.pathname.startsWith('/api/')||url.pathname.startsWith('/internal/')||url.pathname.startsWith('/relay/')||url.pathname==='/ws')return;
   if(request.mode==='navigate'){
     event.respondWith(fetch(request).catch(async()=>{
       const cache=await caches.open(CACHE);

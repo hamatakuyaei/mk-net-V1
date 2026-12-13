@@ -11,5 +11,5 @@ export default defineConfig(({mode})=>{
     if(!html.includes('rel="manifest"'))tags+='<link rel="manifest" href="/manifest.webmanifest">';
     if(!html.includes('name="theme-color"'))tags+='<meta name="theme-color" content="#0017c1">';
     return html.replace('</head>',tags+'</head>');
-  }}],root:'web',envDir:process.cwd(),build:{outDir:'../dist',emptyOutDir:true,minify:false,rollupOptions:{input:{monitor:'web/index.html',about:'web/about/index.html',api:'web/api-docs/index.html',participate:'web/participate/index.html',account:'web/account/index.html',newStation:'web/account/stations/new/index.html'}}},server:{proxy:{'/api/':{target,headers,changeOrigin:cloud},'/ws':{target:target.replace(/^http/,'ws'),ws:true,headers,changeOrigin:cloud}}}};
+  }}],root:'web',envDir:process.cwd(),build:{outDir:'../dist',emptyOutDir:true,minify:false,rollupOptions:{input:{monitor:'web/index.html',about:'web/about/index.html',api:'web/api-docs/index.html',participate:'web/participate/index.html',account:'web/account/index.html',newStation:'web/account/stations/new/index.html'}}},server:{proxy:{'/v1/':{target,ws:true,changeOrigin:cloud},'/healthz':{target,changeOrigin:cloud},'/metrics':{target,changeOrigin:cloud},'/api/':{target,headers,changeOrigin:cloud},'/ws':{target:target.replace(/^http/,'ws'),ws:true,headers,changeOrigin:cloud}}}};
 });

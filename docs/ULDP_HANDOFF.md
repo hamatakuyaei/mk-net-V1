@@ -71,8 +71,9 @@ NODE_ID=mknet-2 SEED_URL=wss://node1.example.com/v1/mknet PUBLIC_URL=wss://node2
 2. **実機検証済み ESP32 ファームウェア（LSM6DSV16XTR + OLED + WSS Binary）**:
    - `legacy-v1/firmware/mk-net/` および `examples/esp32_arduino/mknet_esp32_lsm6dsv16x/` に、120 Hz FIFO＋ST AN5763 タイムスタンプ補間・12 サンプル連結送信（384 B / 100 ms 周期）・64 スロット静的リプレイバッファ・ルート CA 検証・方法 B NVS 永続化・ゼロヒープ OLED 震度表示を備えた実機ファームウェアを配置済み。
    - Go 版 `server/internal/transport/ws_ingest.go` も連結マルチフレーム（最大 4096 B）デコードに対応済みのため、同一 ESP32 ファームウェアが Node.js 版・Go 版のどちらにもそのまま接続可能。
-3. **`legacy-v1/` Node.js サーバーの MK-Net v2 統合**:
-   - Windows の Application Control 環境下でも署名済み `node.exe` でそのまま稼働できるよう、`legacy-v1/server/mknet-v2.js`・`legacy-v1/server/index.js`・`legacy-v1/worker/observation-service.js` へ `/v1/mknet`（`/v1/bootstrap`, `/v1/mknet/health`, `?role=subscriber` 含む）を統合し、実機での 1 時間超連続無欠損稼働を確認済み。
+3. **`legacy-v1/` Web UI の MK-Net v2 参照系対応 & `server-node/` への完全移行**:
+   - Windows 常駐サーバーは `legacy-v1/` からゼロ依存 Node.js 版 `server-node/`（`deploy/run-node.mjs` + `deploy/keep-node-running.ps1`）へ完全移行済み。
+   - Web UI（`legacy-v1/web/v2-client.js`, `main.js`, `endpoints.js`, `public/data/stations-metadata.json`）の参照系を MK-Net v2 API（`GET /v1/stations`, `GET /v1/waveform`, `WS /v1/mknet?role=subscriber` バイナリ購読＋ブラウザー側 JMA 計測震度計算）へ切り替え済み。
 
 ---
 
