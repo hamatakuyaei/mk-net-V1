@@ -103,6 +103,9 @@ server: | $(BUILD)
 test-server:
 	cd server && go test -v -race ./... && go test -bench=. -benchmem ./internal/hub
 
+test-server-node: server
+	cd server-node && node --test test/server.test.js
+
 size: $(BUILD)/uldp.o
 	@echo "--- Default Profile Code Size (uldp.o) ---"
 	size $(BUILD)/uldp.o

@@ -29,6 +29,7 @@
 ```text
 .
 ├── server/          # Go 1.24 製 N台冗長インジェストサーバー (mknet-ingest)
+├── server-node/     # Node.js 20+ 製 外部依存ゼロ N台冗長サーバー (Go版と完全互換・混在クラスタ可)
 ├── archiver/        # RAMバッファ型 Parquet アーカイバ (Hugging Face 毎時 + Zenodo 月次)
 ├── deploy/          # Docker Compose / systemd / .env.example / DEPLOY_GUIDE.md
 ├── include/         # C99 共通ヘッダ (mknet_proto.h, uldp.h, uldp_esp.h, uldp_accel_pkt.h)
@@ -54,6 +55,7 @@ cd deploy
 cp .env.example .env
 cp stations_metadata.example.json stations_metadata.json
 # .env に HF_REPO_ID, HF_TOKEN, ZENODO_TOKEN, MKNET_PUBLIC_URL 等を設定
+# Node.js 版を使う場合は .env に MKNET_INGEST_DOCKERFILE=deploy/Dockerfile.ingest-node を指定
 
 docker compose up -d --build
 curl http://127.0.0.1:8080/healthz
@@ -64,6 +66,10 @@ curl http://127.0.0.1:8080/healthz
 # Go インジェストサーバーのビルド & 5台クラスタ・方法B テスト (-race 付き)
 make server
 make test-server
+
+# Node.js インジェストサーバー（npm install 不要）& Go <-> Node.js 混在クラスタテスト
+make test-server-node
+# 単体起動例: node server-node/src/index.js --node mknet-1 --http 127.0.0.1:8080
 
 # C99 コア・ESP32 100 Hz テスト
 make all

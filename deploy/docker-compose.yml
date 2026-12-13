@@ -14,7 +14,8 @@ services:
   mknet-ingest:
     build:
       context: ..
-      dockerfile: deploy/Dockerfile.ingest
+      # Switch to deploy/Dockerfile.ingest-node (or set MKNET_INGEST_DOCKERFILE in .env) for Node.js edition
+      dockerfile: ${MKNET_INGEST_DOCKERFILE:-deploy/Dockerfile.ingest}
     container_name: mknet-ingest
     restart: unless-stopped
     command:
