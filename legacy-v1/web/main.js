@@ -17,7 +17,7 @@ const time=t=>new Date(t).toLocaleTimeString('ja-JP',{timeZone:'Asia/Tokyo',hour
 let stations=[],selected=new URL(location.href).searchParams.get('station')||localStorage.getItem('mk-station'),points=[],markers=new Map(),socket,config={},lastWaveAt=0;
 let metadataMap=new Map(),drawScheduled=false;
 const tracker=new ClientIntensityTracker();
-const metadataReady=fetch('/data/stations-metadata.json').then(r=>r.ok?r.json():null).then(d=>{if(d)metadataMap=buildMetadataMap(d);}).catch(()=>{});
+const metadataReady=fetch('/stations-metadata.json').then(r=>r.ok?r.json():null).then(d=>{if(d)metadataMap=buildMetadataMap(d);}).catch(()=>{});
 const map=L.map('map',{zoomControl:true}).setView([36.7,137.8],5);
 const liveLayer=L.layerGroup().addTo(map),earthquakeLayer=L.layerGroup();
 let selectedEvent=null,catalogPromise;

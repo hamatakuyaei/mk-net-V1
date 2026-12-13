@@ -1,0 +1,21 @@
+{
+  "network": "MK-Net",
+  "description": "MK-Net v2 strong-motion seismograph station metadata catalog",
+  "unit": "micro_g (1,000,000 ug = 1 G = 980.665 Gal)",
+  "stations": [
+    {
+      "station_id": "0x4F20FA87",
+      "station_id_dec": 1327561351,
+      "legacy_id": "mk-001",
+      "name": "東京高専電子科フロア",
+      "region": "東京都八王子市",
+      "latitude": 35.6393414,
+      "longitude": 139.2980431,
+      "sensor_model": "LSM6DSV16XTR",
+      "range_g": 2,
+      "resolution_bits": 16,
+      "sample_rate_hz": 120,
+      "install_env": "東京高専電子科フロア・固定方法と校正は未確認"
+    }
+  ]
+}
