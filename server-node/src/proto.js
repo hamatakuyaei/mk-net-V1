@@ -81,6 +81,39 @@ export function decodeMKNet(buf) {
   };
 }
 
+/** Decode 1 or more concatenated MK-Net v2 frames in a single WebSocket binary message. */
+export function decodeMKNetFrames(buf) {
+  if (!buf || buf.length < MKNET_HDR_SIZE) return [];
+  const frames = [];
+  let offset = 0;
+  while (offset + MKNET_HDR_SIZE <= buf.length) {
+    if (buf[offset] !== MKNET_MAGIC || (buf[offset + 1] >> 4) !== MKNET_VERSION) return [];
+    const extraLen = buf[offset + 3];
+    const frameLen = MKNET_HDR_SIZE + extraLen;
+    if (offset + frameLen > buf.length) return [];
+    const raw = buf.subarray(offset, offset + frameLen);
+    frames.push({
+      raw,
+      frame: {
+        msgType: raw[1] & 0x0f,
+        flags: raw[2],
+        extraLen,
+        stationID: raw.readUInt32BE(4),
+        sessionID: raw.readUInt16BE(8),
+        statusFlags: raw.readUInt16BE(10),
+        seqNo: raw.readUInt32BE(12),
+        espTsUs: raw.readUInt32BE(16),
+        accelXUg: raw.readInt32BE(20),
+        accelYUg: raw.readInt32BE(24),
+        accelZUg: raw.readInt32BE(28),
+        extra: extraLen > 0 ? raw.subarray(MKNET_HDR_SIZE) : null,
+      },
+    });
+    offset += frameLen;
+  }
+  return offset === buf.length ? frames : [];
+}
+
 export function encodeMKNet(f) {
   const extra = f.extra ? Buffer.from(f.extra) : null;
   const extraLen = extra ? extra.length : 0;

@@ -17,6 +17,7 @@ import {
   crc16CCITT,
   decodeControlBlob,
   decodeMKNet,
+  decodeMKNetFrames,
   decodeULDP,
   encodeMKNet,
   encodeULDP,
@@ -83,6 +84,17 @@ test('MK-Net 32B & ULDP 16B codecs + CRC-16-CCITT', () => {
   // Flip 1 bit -> CRC must reject
   uWire[uWire.length - 1] ^= 0x01;
   assert.equal(decodeULDP(uWire), null);
+
+  // Coalesced multi-frame binary message (12 x 32 B = 384 B)
+  const batch = Buffer.concat(
+    Array.from({ length: 12 }, (_, i) =>
+      encodeMKNet({ msgType: MSG_SAMPLE, stationID: 0x4d4b0001, sessionID: 1, seqNo: i + 1, accelZUg: 1000000 })
+    )
+  );
+  const parsed = decodeMKNetFrames(batch);
+  assert.equal(parsed.length, 12);
+  assert.equal(parsed[0].frame.seqNo, 1);
+  assert.equal(parsed[11].frame.seqNo, 12);
 });
 
 test('O(1) 64-bit deduplication & session reboot reset', () => {

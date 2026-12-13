@@ -21,6 +21,7 @@ import {
   ULDP_PKT_SYN,
   ULDP_PKT_SYN_ACK,
   decodeMKNet,
+  decodeMKNetFrames,
   decodeULDP,
   encodeAck,
   encodeULDP,
@@ -184,40 +185,42 @@ export function createMKNetServer(hub, opts = {}) {
     let sinceAck = 0;
     conn.on('message', (payload, opcode) => {
       if (opcode !== OP_BINARY) return;
-      const frame = decodeMKNet(payload);
-      if (!frame) return;
+      const items = decodeMKNetFrames(payload);
+      if (items.length === 0) return;
 
-      if (frame.msgType === MSG_SAMPLE) {
-        hub.ingest(frame, payload, 'wss', 0, hub.defaultTTL);
-        sinceAck++;
-        if (sinceAck >= ackEveryN || (frame.flags & FLAG_ACK_REQ) !== 0) {
-          const ackBuf = encodeAck(
-            MSG_ACK,
+      for (const { raw, frame } of items) {
+        if (frame.msgType === MSG_SAMPLE) {
+          hub.ingest(frame, raw, 'wss', 0, hub.defaultTTL);
+          sinceAck++;
+          if (sinceAck >= ackEveryN || (frame.flags & FLAG_ACK_REQ) !== 0) {
+            const ackBuf = encodeAck(
+              MSG_ACK,
+              frame.stationID,
+              frame.sessionID,
+              frame.seqNo,
+              frame.espTsUs,
+              Date.now() * 1000
+            );
+            conn.sendBinary(ackBuf);
+            sinceAck = 0;
+
+            if (hub.topologyVersion !== lastTopoVer) {
+              lastTopoVer = hub.topologyVersion;
+              const lf = hub.clusterIngestListFrame(frame.stationID);
+              if (lf) conn.sendBinary(lf);
+            }
+          }
+        } else if (frame.msgType === MSG_TIME_SYNC_REQ) {
+          const respBuf = encodeAck(
+            MSG_TIME_SYNC_RESP,
             frame.stationID,
             frame.sessionID,
             frame.seqNo,
             frame.espTsUs,
             Date.now() * 1000
           );
-          conn.sendBinary(ackBuf);
-          sinceAck = 0;
-
-          if (hub.topologyVersion !== lastTopoVer) {
-            lastTopoVer = hub.topologyVersion;
-            const lf = hub.clusterIngestListFrame(frame.stationID);
-            if (lf) conn.sendBinary(lf);
-          }
+          conn.sendBinary(respBuf);
         }
-      } else if (frame.msgType === MSG_TIME_SYNC_REQ) {
-        const respBuf = encodeAck(
-          MSG_TIME_SYNC_RESP,
-          frame.stationID,
-          frame.sessionID,
-          frame.seqNo,
-          frame.espTsUs,
-          Date.now() * 1000
-        );
-        conn.sendBinary(respBuf);
       }
     });
   });
