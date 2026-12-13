@@ -109,3 +109,29 @@ APIのブラウザー向け仕様は https://mk-net2.nittc.jp/api-docs/ 、OpenA
 一般参加は試験運用として20地点まで。同じIPはUTC日付あたり3地点、連続登録は1秒以上あけてください。一般参加地点の投稿は10秒間に最大30回・15秒分サンプルまでで、超過は429です。登録情報・キーのSHA-256ハッシュ・日別にハッシュ化した登録元識別子だけを専用D1に保存します。IPの生値・投稿キーの平文・波形はD1へ保存しません。一般参加地点も未校正の参考値です。
 
 公開登録のキー発行はDurable Object内で直列化し、同時登録と保存失敗を処理します。登録済み情報は10分間キャッシュし、通常の波形投稿でD1を書き込みません。D1のSQLトリガーで登録総数と日別上限を原子的に検査します。D1登録情報は既存のSQLite書き込み枠不足中も利用できます。KVは利用しません。通知の停止状態は従来どおりhealth.pushPausedを確認してください。
+
+## MK-Net v2 低遅延バイナリ WebSocket インジェスト（2026-12-13）
+
+従来の毎秒 JSON HTTP POST（`POST /api/v1/stations/:id/samples`）に加えて、Cloudflare Tunnel 経由で超低遅延・高安定に運用できる **MK-Net v2 バイナリ WebSocket** を自鯖 Node.js（`server/index.js` + `server/mknet-v2.js`）へ統合しています。既存の HTTP POST および `/ws` 購読 API とは完全に共存します。
+
+| メソッド / プロトコル | パス | 認証・説明 |
+|---|---|---|
+| WSS / WS (Binary) | `/v1/mknet`（互換 `/v1/stream`） | 観測点 Bearer トークン＋`?station=<id>`（または `X-MKNet-Station`）。32 バイト固定ヘッダバイナリ波形受信・ACK/UTC 時刻同期・方法 B クラスタ一覧配信 |
+| WSS / WS (Binary) | `/v1/mknet?role=subscriber`（互換 `/v1/subscribe`） | `ADMIN_TOKEN` / `ORIGIN_SECRET` / `MKNET_PEER_TOKEN` Bearer 認証。重複排除済みの生 32 バイト MK-Net v2 バイナリフレームをリアルタイム中継 |
+| GET | `/v1/bootstrap` | 方法 B 健全インジェスト URL 一覧（改行区切り `text/plain`） |
+| GET | `/v1/mknet/health` | MK-Net v2 インジェスト統計（`accepted`, `deduped`, `batchesFlushed`, `activeConnections`）およびクラスタ URL 一覧 |
+
+### 認証とセンサー照合
+
+- アップグレード時に `Authorization: Bearer <STATION_TOKEN>` と `?station=<id>`（または `X-MKNet-Station`）を検証します。認証失敗時は `401` で拒否します。
+- 任意で `?sensor=<model>`（または `X-MKNet-Sensor`）を送ると登録済み `sensor.model` と照合し、不一致の場合は `409` で拒否します。
+
+### ワイヤーフォーマットと動作
+
+- フォーマットは `protocol-v2/include/mknet_proto.h`（Big Endian・32 バイト固定ヘッダ・加速度 `int32` マイクロ g `µg`）と 100% 互換です。1 回の WebSocket Binary メッセージに 1 フレーム（32 バイト）または複数フレーム連結（ESP32 実機では 12 サンプル = 384 バイト / 100 ms 周期、最大 4096 バイト）を送受信できます。
+- サーバー側で `(stationId, sessionId, seqNo)` 単位の O(1) 64-bit ビットマップ重複排除を行い、ESP32 の静的リプレイバッファ（`MKNET_FLAG_REPLAY`）からの再送を欠損ゼロ・重複ゼロで統合します。
+- 受信サンプルは `gal`（`accel_ug * 0.000980665`）へ変換し、0.5 秒単位のマイクロバッチで既存の `ObservationService` / `Engine`（気象庁計測震度計算・Web UI `/ws` 配信・Web Push）へ投入します。
+- 接続直後に `MKNET_MSG_CLUSTER_LIST`（方法 B: 環境変数 `CLUSTER_INGEST_URLS` または `REALTIME_BASE_URL` 由来の `wss://.../v1/mknet`）を配信し、ESP32 は NVS へ永続化します。
+- `MKNET_MSG_ACK`（既定 12 サンプルごと = 100 ms @ 120 Hz）には 64-bit Unix UTC マイクロ秒時刻に加え、10 バイトの `extra_data`（先頭 `'S','H'` + online/ready/clipped フラグ + 震度階級コード + `intensity*100` + `pgaGal*100`）を載せて返送し、ESP32 側 OLED にゼロヒープで参考震度を表示します。
+- Node.js HTTP サーバーの `keepAliveTimeout`（95 秒）および `headersTimeout`（96 秒）を Cloudflare Tunnel の 90 秒より長く設定し、Keep-Alive 競合による 502 を防止しています。
+

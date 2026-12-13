@@ -82,8 +82,35 @@ export class ObservationService{
     if(legacy&&!this.storageReadOnly){try{this.db.prepare('INSERT INTO ingest_checkpoints(station_id,next_sequence,next_at) VALUES(?,?,?)').run(id,next,cursor.nextAt);cursor.reservedUntil=next;}catch(error){if(!storageQuotaError(error))throw error;this.storageReadOnly=true;cursor.sequence=Math.max(cursor.sequence,Date.now()*1024-1);}}
     this.cursors.set(id,cursor);return cursor;
   }
+  ingestStreamBatch(id,batch){
+    const row=this.stationRow(id);if(!row)return null;
+    const station=JSON.parse(row.metadata);
+    const cursor=this.cursor(id),now=Date.now();
+    const sequence=cursor.sequence+1;
+    const startedAt=Math.max(batch.startedAt,cursor.nextAt);
+    const fullBatch={sequence,startedAt,sampleRate:station.sampleRate,unit:'gal',sensorModel:batch.sensorModel||station.sensor?.model,samples:batch.samples};
+    const nextAt=startedAt+fullBatch.samples.length*1000/station.sampleRate;
+    if(!this.storageReadOnly&&sequence>=cursor.reservedUntil){
+      const until=sequence+1024;
+      if(Number.isSafeInteger(until)){
+        try{this.db.prepare('INSERT INTO ingest_checkpoints(station_id,next_sequence,next_at) VALUES(?,?,?) ON CONFLICT(station_id) DO UPDATE SET next_sequence=excluded.next_sequence,next_at=excluded.next_at').run(id,until,nextAt);cursor.reservedUntil=until;}
+        catch(error){if(!storageQuotaError(error))throw error;this.storageReadOnly=true;}
+      }
+    }
+    const status=this.engine.ingest(station,fullBatch);
+    cursor.sequence=sequence;cursor.nextAt=nextAt;
+    const recent=(this.live.get(id)||[]).filter(b=>b.startedAt+b.samples.length*1000/b.sampleRate>now-120000);
+    recent.push(fullBatch);this.live.set(id,recent.slice(-300));
+    if(row.is_public!==0)this.broadcast({type:'samples',stationId:id,batch:fullBatch,status},id);
+    if(!this.storageReadOnly&&row.is_public!==0)this.waitUntil(this.push.notify(station,status).catch(()=>console.warn(JSON.stringify({event:'cloud_push_error'}))));
+    return status;
+  }
   async fetch(request){
-    try{try{await this.publicRegistry.refresh();}catch{/* Existing stations must survive a registry outage. */}return await this.handle(request);}catch(error){
+    try{
+      if(this.publicRegistry.rows?.size>0){void this.publicRegistry.refresh().catch(()=>{});}
+      else{try{await this.publicRegistry.refresh();}catch{/* Existing stations must survive a registry outage. */}}
+      return await this.handle(request);
+    }catch(error){
       if(!error.status)console.error(JSON.stringify({event:'cloud_api_error',message:error.message}));
       return this.json({error:error.status?error.message:'internal error'},error.status||500);
     }

@@ -17,34 +17,28 @@ void initAdxl(){
 }
 
 void adxlSampleTask(void*){
-  Batch batch;int count=0;uint32_t generation=clockGeneration;
-  double anchorUtc=0,anchorUs=0,nextUs=0;bool anchored=false;
+  double nextUs=0;bool anchored=false;
   uint32_t lastLog=0;int64_t longestRead=0;
   while(true){
-    if(!clockReady){anchored=false;count=0;vTaskDelay(pdMS_TO_TICKS(10));continue;}
-    if(generation!=clockGeneration){generation=clockGeneration;anchored=false;count=0;}
-    if(!anchored){anchorUs=esp_timer_get_time();anchorUtc=utcMillis();nextUs=anchorUs;anchored=true;}
+    if(!anchored){nextUs=esp_timer_get_time();anchored=true;}
     double remaining=nextUs-esp_timer_get_time();
     if(remaining>1500){vTaskDelay(pdMS_TO_TICKS(1));continue;}
     if(remaining>0)delayMicroseconds((uint32_t)remaining);
     const int64_t before=esp_timer_get_time();
-    if(before-nextUs>2000||fabs(utcMillis()-(anchorUtc+(before-anchorUs)/1000.0))>50){count=0;anchored=false;sensorGaps++;continue;}
-    float values[3];bool valid=true;
+    if(before-nextUs>2000){anchored=false;sensorGaps++;continue;}
+    SampleItem item;item.espTsUs=(uint32_t)before;item.statusFlags=0x0002u;
+    bool valid=true;
     for(int a=0;a<3;a++){
       const float mv=readAdxlMillivolts(a);
-      values[a]=(mv-ADXL_ZERO_MV[a])/ADXL_MV_PER_G[a]*980.665f;
-      if(mv<150||mv>3100||!isfinite(values[a])||fabs(values[a])>3*980.665f)valid=false;
+      const float g=(mv-ADXL_ZERO_MV[a])/ADXL_MV_PER_G[a];
+      if(mv<150||mv>3100||!isfinite(g)||fabs(g)>3.0f)valid=false;
+      item.accelUg[a]=(int32_t)llround(g*1000000.0f);
     }
     const int64_t elapsed=esp_timer_get_time()-before;
     if(elapsed>longestRead)longestRead=elapsed;
-    if(!valid||elapsed>6000){count=0;anchored=false;sensorGaps++;vTaskDelay(pdMS_TO_TICKS(10));continue;}
-    if(count==0)batch.startedAt=anchorUtc+(nextUs-anchorUs)/1000.0;
-    for(int a=0;a<3;a++)batch.samples[count][a]=values[a];
+    if(!valid||elapsed>6000){anchored=false;sensorGaps++;vTaskDelay(pdMS_TO_TICKS(10));continue;}
+    enqueueSample(item);
     nextUs+=1e6/RATE;
-    if(++count==RATE){
-      if(xQueueSend(batches,&batch,0)!=pdTRUE){Batch dropped;if(xQueueReceive(batches,&dropped,0)==pdTRUE)discarded++;if(xQueueSend(batches,&batch,0)!=pdTRUE)discarded++;}
-      count=0;
-    }
     if(millis()-lastLog>10000){lastLog=millis();Serial.printf("ADXL335 ADC read max %lld us; gaps %lu\n",(long long)longestRead,(unsigned long)sensorGaps);longestRead=0;}
   }
 }
