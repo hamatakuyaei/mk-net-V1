@@ -1,0 +1,30 @@
+/* Color names and values from Digital Agency's official HTML example global.css.
+ * https://github.com/digital-go-jp/design-system-example-components-html/blob/main/src/global.css
+ * MK-NET layout classes are application-specific, not official DADS classes. */
+:root {
+  --color-primitive-blue-50: #e8f1fe;
+  --color-primitive-blue-100: #d9e6ff;
+  --color-primitive-blue-200: #c5d7fb;
+  --color-primitive-blue-800: #0031d8;
+  --color-primitive-blue-900: #0017c1;
+  --color-primitive-blue-1000: #00118f;
+  --color-primitive-blue-1200: #000060;
+  --color-primitive-green-800: #197a4b;
+  --color-primitive-purple-700: #6f23d0;
+  --color-primitive-magenta-900: #8b008b;
+  --color-primitive-yellow-300: #ffd43d;
+  --color-neutral-white: #ffffff;
+  --color-neutral-black: #000000;
+  --color-neutral-solid-gray-50: #f2f2f2;
+  --color-neutral-solid-gray-100: #e6e6e6;
+  --color-neutral-solid-gray-200: #cccccc;
+  --color-neutral-solid-gray-420: #949494;
+  --color-neutral-solid-gray-600: #666666;
+  --color-neutral-solid-gray-800: #333333;
+  --color-neutral-solid-gray-900: #1a1a1a;
+  --color-key-900: var(--color-primitive-blue-900);
+  --color-key-1000: var(--color-primitive-blue-1000);
+  --color-key-1200: var(--color-primitive-blue-1200);
+  --font-family-sans: 'Noto Sans JP', -apple-system, BlinkMacSystemFont, 'Yu Gothic', Meiryo, sans-serif;
+  --font-family-mono: 'Noto Sans Mono', monospace;
+}

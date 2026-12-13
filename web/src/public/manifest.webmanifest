@@ -1,0 +1,28 @@
+{
+  "id": "/",
+  "name": "MK-NET 民間強振観測網",
+  "short_name": "MK-NET",
+  "lang": "ja",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#0017c1",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "description": "全国の揺れ・加速度波形と地震情報を確認する民間観測ネットワーク",
+  "orientation": "any",
+  "prefer_related_applications": false
+}

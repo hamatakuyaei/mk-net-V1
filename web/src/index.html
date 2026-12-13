@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0017c1"><meta name="description" content="MK-NET 民間強振観測網。全国の参考震度・加速度波形と、気象庁発表の地震情報を地図で確認できます。">
+  <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.svg">
+  <title>リアルタイム観測｜MK-NET 民間強振観測網</title>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">地図へ移動</a>
+  <header class="site-header"><div class="header-inner">
+    <a class="brand" href="/" aria-label="MK-NET 民間強振観測網 ホーム"><svg class="brand-symbol" viewBox="0 0 48 48" aria-hidden="true"><rect x="1" y="1" width="46" height="46" rx="8" fill="currentColor"/><path d="M8 26h7l4-10 6 20 6-26 4 16h5" fill="none" stroke="white" stroke-width="2.5" stroke-linejoin="round"/></svg><span>MK-NET<small>民間強振観測網</small></span></a>
+    <h1>リアルタイム観測</h1><span class="badge trial-badge">試験運用・参考値</span>
+    <div class="header-actions"><button id="install-app" class="secondary-button" type="button" hidden>インストール</button><div class="clock"><span>日本標準時</span><time id="clock">--:--:--</time></div><a id="info-button" class="text-button" href="/about/" target="_blank" rel="noopener noreferrer"><span class="desktop-info-label">この観測網について</span><span class="mobile-info-label">観測網について</span><span class="sr-only">（新しいタブで開きます）</span></a><a id="account-button" class="text-button account-button" data-account-link href="/participate/">ログイン</a></div>
+  </div></header>
+  <nav class="mobile-nav" aria-label="ページ内メニュー"><a href="#monitor">地図</a><a href="#earthquake-info">地震情報</a><a href="#station-sidebar">観測点</a></nav>
+  <div id="urgent-alert" class="urgent-alert" role="alert" hidden></div>
+  <p id="offline-notice" class="offline-notice" role="status" hidden>オフラインです。最新の地震情報・観測値を取得できません。</p>
+  <main id="main-content" class="map-workspace" tabindex="-1">
+    <section id="monitor" class="map-section" aria-label="観測地図">
+      <div id="map" aria-label="MK-NET観測点と選択した地震の震度分布を示す地図"></div>
+      <button id="reset-map" type="button" aria-label="日本全国を表示" title="日本全国を表示"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="m24 2 2 3 4 1-2 3-4 2-3-2 1-3z M22 12l2 1-2 5-4 2-2 4-5 1-2 2-2-1 2-4 4-1 3-3 3-1z M12 26l3-1 1 2-4 1z M7 25l2 3-3 3-3-1-1-3 2-3z" fill="currentColor"/><circle cx="1.5" cy="31" r="1" fill="currentColor"/></svg></button>
+      
+      <div class="map-bottom"><div class="legend" aria-label="震度の凡例"><div class="legend-heading"><strong id="legend-title">参考震度</strong><span id="legend-note">灰色：未受信・停止中</span></div><div id="legend-colors"></div></div></div>
+    </section>
+    <section id="earthquake-info" class="earthquake-panel panel overlay-panel" aria-labelledby="earthquake-heading" tabindex="-1">
+      <div class="panel-header"><h2 id="earthquake-heading">地震情報</h2><button id="close-earthquake" class="panel-toggle" type="button" aria-label="地震情報を閉じる" aria-controls="earthquake-info" aria-expanded="true" title="地震情報を閉じる"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button></div><div class="panel-content" id="earthquake-content">
+      
+      <div class="earthquake-audio-controls"><button id="earthquake-audio" class="secondary-button" type="button" aria-pressed="false" aria-describedby="earthquake-audio-status">音声を有効にする</button><p id="earthquake-audio-status" class="support-text tiny" role="status">音声は無効です。有効にすると確認音声が流れます。</p></div>
+      <div id="earthquakes"><p class="support-text">地震情報を取得しています。</p></div>
+      <details id="distribution-details" hidden><summary>各地の震度を一覧で確認</summary><div id="distribution-list"></div></details>
+      <p id="p2p-status" class="support-text tiny" role="status">地震情報の配信に接続中</p><p class="earthquake-source">気象庁発表 / <a href="https://www.p2pquake.net/" target="_blank" rel="noopener noreferrer">P2P地震情報 ↗</a><br><a href="https://www.jma.go.jp/bosai/map.html#contents=earthquake_map" target="_blank" rel="noopener noreferrer">気象庁の最新情報 ↗</a></p></div>
+      <div class="panel-resizer resize-left-panel" role="separator" tabindex="0" aria-label="地震情報パネルの幅を変更" aria-orientation="vertical" aria-controls="earthquake-info"></div>
+    </section>
+    <button id="open-earthquake" class="panel-open earthquake-open secondary-button" type="button" aria-controls="earthquake-info" aria-expanded="false" aria-label="地震情報を開く" title="地震情報を開く" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg><span>地震情報</span></button><button id="open-station" class="panel-open station-open secondary-button" type="button" aria-controls="station-sidebar" aria-expanded="false" aria-label="観測点の詳細を開く" title="観測点の詳細を開く" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg><span>観測点</span></button><aside id="station-sidebar" class="station-sidebar panel overlay-panel" aria-label="選択した観測点の情報">
+      <div class="panel-header"><h2 id="point-heading">観測点の詳細</h2><button id="close-station" class="panel-toggle" type="button" aria-label="観測点の詳細を閉じる" aria-controls="station-sidebar" aria-expanded="true" title="観測点の詳細を閉じる"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg></button></div><p id="station-history-note" class="station-history-note" role="status" hidden>地震情報の震度分布を表示中です。選択中の地震をもう一度クリックすると、観測点のライブ表示に戻ります。</p><div class="panel-content" id="station-content">
+      <div class="map-status"><span class="connection-status" role="status"><span class="dot" id="connection-dot" aria-hidden="true"></span><span id="connection">接続中</span></span><span id="station-count">0 地点</span></div>
+      <section id="point" class="station-panel panel" aria-labelledby="point-heading" tabindex="-1">
+          
+          <label for="station-select">表示する観測点</label><select id="station-select" aria-describedby="coordinates"><option value="">観測点を読み込み中</option></select><div class="station-location"><p id="coordinates" class="support-text coordinates">--° N / --° E</p><span id="station-badge" class="badge">未受信</span></div>
+          <div class="intensity-row"><div><p class="value-label">現在の参考震度</p><div class="intensity-display"><span id="intensity-swatch" aria-hidden="true"></span><span id="intensity" class="intensity">—</span></div></div><span class="reference-label">参考値</span></div>
+          <dl class="metrics"><div><dt>計測値</dt><dd id="instrumental">—</dd></div><div><dt>最大加速度</dt><dd><span id="pga">—</span> <span class="unit">gal</span></dd></div><div><dt>最終観測</dt><dd id="last-update">未受信</dd></div></dl>
+        </section>
+      <section class="wave-panel panel" aria-labelledby="wave-heading"><div class="panel-heading"><h2 id="wave-heading">加速度波形</h2><span class="support-text">直近30秒</span></div><div class="wave-key" aria-label="波形の凡例"><span>X軸</span><span>Y軸</span><span>Z軸</span></div><canvas id="waveform" role="img" aria-label="選択した観測点の3軸加速度波形" aria-describedby="wave-note">3軸加速度の波形です。最大加速度と最終観測時刻は観測点の詳細でも確認できます。</canvas><p class="support-text" id="wave-note">単位 gal · 各軸の平均値を除去</p></section>
+      <p id="quality" class="quality">観測データを待っています</p><p class="reference-note">民間観測による参考値です。気象庁が発表する震度とは異なります。</p>
+      <details class="settings-panel"><summary>設置地点・センサー情報</summary><dl id="station-metadata" class="station-metadata"></dl><p class="support-text">地盤増幅率は地点の参考情報です。参考震度への自動補正は行いません。</p></details>
+      <details id="settings" class="settings-panel"><summary>設定 · 揺れの通知</summary><section id="notifications" class="alert-panel panel" aria-labelledby="notification-heading" tabindex="-1"><div class="panel-heading"><h2 id="notification-heading">揺れの通知設定</h2><span class="badge">PWA対応</span></div><p>選択中の観測点が、指定した震度に到達したときに通知します。</p><div class="notification-controls"><div class="notification-field"><label for="threshold">通知する震度</label><select id="threshold"><option value=".5">震度1以上</option><option value="1.5">震度2以上</option><option value="2.5" selected>震度3以上</option><option value="3.5">震度4以上</option><option value="4.5">震度5弱以上</option><option value="5">震度5強以上</option><option value="5.5">震度6弱以上</option><option value="6">震度6強以上</option><option value="6.5">震度7</option></select></div><button id="enable-push" class="primary" type="button">通知を設定する</button><button id="disable-push" class="secondary-button" type="button" hidden>通知を解除する</button></div><p id="push-status" class="support-text" role="status">通知は緊急地震速報ではありません。ブラウザーの通知許可が必要です。</p></section></details>
+      <p class="map-source"><a href="https://www.kmoni.bosai.go.jp/" target="_blank" rel="noopener noreferrer">防災科研 強震モニタ ↗</a><br><a href="/about/" target="_blank" rel="noopener noreferrer">この観測網について ↗</a><br><a href="/api-docs/" target="_blank" rel="noopener noreferrer">API仕様（Swagger UI）↗</a></p>
+    </div><div class="panel-resizer resize-right-panel" role="separator" tabindex="0" aria-label="観測点パネルの幅を変更" aria-orientation="vertical" aria-controls="station-sidebar"></div></aside>
+  </main>
+  <script type="module" src="/main.js"></script>
+</body>
+</html>
+
+
+
+

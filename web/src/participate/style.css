@@ -1,0 +1,21 @@
+.login-page{min-height:100dvh;display:flex;flex-direction:column;background:#f8f9fb}
+.login-page .document-header{background:#fff}
+.login-back{display:inline-flex;align-items:center;min-height:48px;font-size:14px}
+.login-main{flex:1;width:100%;max-width:560px;margin:0 auto;padding:56px 24px}
+.login-card{padding:32px;background:#fff;border:1px solid #d1d5db;border-radius:8px}
+.login-card h1{font-size:28px;margin:0 0 12px}
+.login-intro{color:#444;margin-bottom:24px}
+.login-card .field-note{margin:8px 0 24px}
+.login-card .check-label{font-size:14px;margin:24px 0;line-height:1.7}
+.login-card input[type=checkbox]{flex-shrink:0;width:24px;height:24px;margin:0}
+.login-primary{display:block;width:100%;margin-top:24px}
+.login-primary:hover:not(:disabled){text-decoration:underline}
+.login-recipient{overflow-wrap:anywhere;margin:0 0 24px}
+.login-card #login-code{max-width:256px;font-size:24px;letter-spacing:.2em}
+.login-text-button{display:block;min-height:48px;margin:12px auto 0;padding:8px;background:transparent;border:0;color:var(--color-primitive-blue-1000);font:inherit;font-size:14px;text-decoration:underline;text-underline-offset:.2em;cursor:pointer}
+.login-error{margin:20px 0 0;color:#b00020;font-weight:700;overflow-wrap:anywhere}
+.login-error:empty{display:none}
+.login-registration{font-size:14px;color:#555;margin:28px 0 0;padding-top:24px;border-top:1px solid #ddd}
+.login-page .document-footer{background:#fff;font-size:12px;padding:20px}
+[hidden]{display:none!important}
+@media(max-width:600px){.login-main{padding:32px 16px}.login-card{padding:24px}.login-back{font-size:12px}}

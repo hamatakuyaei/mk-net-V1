@@ -1,0 +1,2907 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "MK-NET 公開API",
+    "version": "2.0.0",
+    "description": "メール確認コードでユーザー登録・ログインし、複数の地震計を管理できます。管理APIは画面と同一オリジン、波形APIは自鯖のTunnelです。波形はDBへ保存せず120秒だけメモリ保持します。地盤増幅率は参考情報で、計測震度には自動補正しません。"
+  },
+  "servers": [
+    {
+      "url": "https://mk-net-origin.nittc.jp/api/v1",
+      "description": "自鯖の公開API（Tunnel直通）"
+    }
+  ],
+  "tags": [
+    {
+      "name": "状態"
+    },
+    {
+      "name": "観測点"
+    },
+    {
+      "name": "加速度"
+    },
+    {
+      "name": "通知"
+    },
+    {
+      "name": "アカウント・地震計管理"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "稼働状態・保存方式・通知停止状態",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "入力不正",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "認証が必要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "対象なし",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "レート制限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部エラー・保存枠不足等",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "一時利用不可",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "状態"
+        ]
+      }
+    },
+    "/config": {
+      "get": {
+        "summary": "公開設定",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "vapidPublicKey": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "referenceWindowSeconds": {
+                      "type": "integer"
+                    },
+                    "backend": {
+                      "type": "string"
+                    },
+                    "publicRegistration": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "url": {
+                          "type": "string"
+                        },
+                        "maximumStations": {
+                          "type": "integer"
+                        },
+                        "perIpPerDay": {
+                          "type": "integer"
+                        },
+                        "metadataStorage": {
+                          "type": "string"
+                        }
+                      },
+                      "required": []
+                    }
+                  },
+                  "required": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "入力不正",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "認証が必要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "対象なし",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "レート制限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部エラー・保存枠不足等",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "一時利用不可",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "状態"
+        ]
+      }
+    },
+    "/stations": {
+      "get": {
+        "summary": "公開観測点と現在状態",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "stations": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PublicStation"
+                      }
+                    }
+                  },
+                  "required": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "入力不正",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "認証が必要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "対象なし",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "レート制限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部エラー・保存枠不足等",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "一時利用不可",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "観測点"
+        ]
+      },
+      "post": {
+        "summary": "観測点の登録（管理用）",
+        "responses": {
+          "201": {
+            "description": "登録完了。tokenは非公開で保管",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "station": {
+                      "$ref": "#/components/schemas/Station"
+                    },
+                    "token": {
+                      "type": "string"
+                    }
+                  },
+                  "required": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "入力不正",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "認証が必要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "対象なし",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "レート制限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部エラー・保存枠不足等",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "一時利用不可",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "観測点"
+        ],
+        "security": [
+          {
+            "AdminToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Station"
+              }
+            }
+          }
+        },
+        "description": "投稿キーは登録時に一度だけ返します。現時点でメタデータ変更APIはありません。"
+      }
+    },
+    "/stations/register": {
+      "post": {
+        "summary": "廃止：匿名の地震計登録",
+        "deprecated": true,
+        "responses": {
+          "401": {
+            "description": "メールログイン後の/account/stationsを使用してください",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/stations/{id}/session": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{3,40}$"
+          },
+          "example": "mk-001"
+        }
+      ],
+      "get": {
+        "summary": "投稿開始番号とサーバー時刻",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "nextSequence": {
+                      "type": "integer"
+                    },
+                    "serverTime": {
+                      "type": "number"
+                    },
+                    "sensor": {
+                      "type": "object",
+                      "properties": {
+                        "model": {
+                          "type": "string",
+                          "maxLength": 80
+                        },
+                        "rangeG": {
+                          "type": "number",
+                          "exclusiveMinimum": true,
+                          "minimum": 0,
+                          "description": "測定範囲 ±g。クラウド登録では必須。"
+                        },
+                        "resolutionBits": {
+                          "type": "number",
+                          "nullable": true
+                        },
+                        "noiseDensityUgSqrtHz": {
+                          "type": "number",
+                          "nullable": true
+                        },
+                        "accuracyMg": {
+                          "type": "number",
+                          "nullable": true,
+                          "minimum": 0,
+                          "exclusiveMinimum": true
+                        },
+                        "specificationNote": {
+                          "type": "string",
+                          "maxLength": 300
+                        }
+                      },
+                      "required": [
+                        "model",
+                        "rangeG",
+                        "resolutionBits",
+                        "noiseDensityUgSqrtHz"
+                      ]
+                    },
+                    "sampleRate": {
+                      "type": "number"
+                    }
+                  },
+                  "required": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "入力不正",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "認証が必要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "対象なし",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "レート制限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部エラー・保存枠不足等",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "一時利用不可",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "加速度"
+        ],
+        "security": [
+          {
+            "StationToken": []
+          }
+        ],
+        "description": "起動・再接続時に取得してください。sensorとsampleRateは登録済みの機種・測定範囲・サンプルレートで、送信機器の設定との一致確認に使います。番号予約のため、最新受信番号+1より大きい値を返す場合があります。番号はJSの安全な整数範囲内。HTTPSの往復遅延を含むため高精度時刻はNTP等で補ってください。"
+      }
+    },
+    "/stations/{id}/samples": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{3,40}$"
+          },
+          "example": "mk-001"
+        }
+      ],
+      "post": {
+        "summary": "3軸加速度バッチの投稿",
+        "responses": {
+          "202": {
+            "description": "受理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accepted": {
+                      "type": "integer"
+                    },
+                    "sequence": {
+                      "type": "integer"
+                    },
+                    "status": {
+                      "$ref": "#/components/schemas/Status"
+                    }
+                  },
+                  "required": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "入力不正",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "認証が必要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "対象なし",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "受理済み以下の連番。lastSequenceを返す",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "レート制限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部エラー・保存枠不足等",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "一時利用不可",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "加速度"
+        ],
+        "security": [
+          {
+            "StationToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Batch"
+              }
+            }
+          }
+        },
+        "description": "上限128KiB・最大2秒分。連番は増加整数。時刻重複は400。欠損で計算窓をリセットします。連番409時はlastSequence+1またはsessionから再同期してください。60秒連続波形でreadyになります。一般参加地点は10秒間に最大30投稿・15秒分のサンプルまで。超過時は429を返します。"
+      }
+    },
+    "/stations/{id}/latest": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{3,40}$"
+          },
+          "example": "mk-001"
+        }
+      ],
+      "get": {
+        "summary": "最新バッチと状態",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "station": {
+                      "$ref": "#/components/schemas/Station"
+                    },
+                    "status": {
+                      "$ref": "#/components/schemas/Status"
+                    },
+                    "batch": {
+                      "type": "object",
+                      "nullable": true,
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Batch"
+                        }
+                      ]
+                    }
+                  },
+                  "required": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "入力不正",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "認証が必要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "対象なし",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "レート制限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部エラー・保存枠不足等",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "一時利用不可",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "加速度"
+        ],
+        "description": "メモリから取得。再起動直後や120秒以上受信がない場合batchはnullです。"
+      }
+    },
+    "/stations/{id}/waveform": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{3,40}$"
+          },
+          "example": "mk-001"
+        }
+      ],
+      "get": {
+        "summary": "メモリ上の直近波形",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "stationId": {
+                      "type": "string"
+                    },
+                    "unit": {
+                      "type": "string",
+                      "enum": [
+                        "gal"
+                      ]
+                    },
+                    "storage": {
+                      "type": "string",
+                      "enum": [
+                        "memory"
+                      ]
+                    },
+                    "batches": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Batch"
+                      }
+                    }
+                  },
+                  "required": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "入力不正",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "認証が必要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "対象なし",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "レート制限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部エラー・保存枠不足等",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "一時利用不可",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "加速度"
+        ],
+        "parameters": [
+          {
+            "name": "seconds",
+            "in": "query",
+            "schema": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 120,
+              "default": 60
+            }
+          }
+        ],
+        "description": "指定窓に重なるバッチ全体を返します。再起動・退避後は空配列となり得ます。"
+      }
+    },
+    "/push/subscriptions": {
+      "post": {
+        "summary": "観測値の閾値通知を登録",
+        "responses": {
+          "201": {
+            "description": "登録完了",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "token": {
+                      "type": "string"
+                    }
+                  },
+                  "required": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "入力不正",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "認証が必要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "対象なし",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "レート制限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部エラー・保存枠不足等",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "一時利用不可",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "通知"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushRequest"
+              }
+            }
+          }
+        },
+        "description": "緊急地震速報の通知ではありません。解除トークンを一度返します。閾値以上で通知し、下回るまで抑止。最短60秒間隔、TTL30秒。欠測・飽和・合成波・60秒未満は対象外。配信は保証されません。保存枠不足中は停止する場合があります。"
+      }
+    },
+    "/push/subscriptions/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "delete": {
+        "summary": "通知登録を解除",
+        "tags": [
+          "通知"
+        ],
+        "security": [
+          {
+            "SubscriptionToken": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "解除完了（本文なし）"
+          },
+          "400": {
+            "description": "入力不正",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "認証が必要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "対象なし",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "レート制限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部エラー・保存枠不足等",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "一時利用不可",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/start": {
+      "post": {
+        "summary": "メール確認コードを送信",
+        "tags": [
+          "アカウント・地震計管理"
+        ],
+        "servers": [
+          {
+            "url": "https://mk-net.mk-net.workers.dev/api/v1",
+            "description": "アカウント管理（画面と同一オリジン）"
+          }
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-MK-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "送信受付",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "challengeId": {
+                      "type": "string"
+                    },
+                    "expiresInSeconds": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "入力不正",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "認証が必要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "対象なし",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "レート制限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部エラー・保存枠不足等",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "一時利用不可",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "更新リクエストは同一Origin・X-MK-Request: 1・セッションCookieが必要です。公開設定は自鯖へ同期します。synced=falseの場合は反映を確認できていません。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  },
+                  "consent": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "email",
+                  "consent"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/verify": {
+      "post": {
+        "summary": "確認コードで登録・ログイン",
+        "tags": [
+          "アカウント・地震計管理"
+        ],
+        "servers": [
+          {
+            "url": "https://mk-net.mk-net.workers.dev/api/v1",
+            "description": "アカウント管理（画面と同一オリジン）"
+          }
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-MK-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "user": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "email": {
+                          "type": "string",
+                          "format": "email"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "email"
+                      ]
+                    }
+                  },
+                  "required": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "入力不正",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "認証が必要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "対象なし",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "レート制限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部エラー・保存枠不足等",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "一時利用不可",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "更新リクエストは同一Origin・X-MK-Request: 1・セッションCookieが必要です。公開設定は自鯖へ同期します。synced=falseの場合は反映を確認できていません。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "challengeId": {
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[0-9]{8}$"
+                  }
+                },
+                "required": [
+                  "challengeId",
+                  "code"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/session": {
+      "get": {
+        "summary": "ログイン状態を取得",
+        "tags": [
+          "アカウント・地震計管理"
+        ],
+        "servers": [
+          {
+            "url": "https://mk-net.mk-net.workers.dev/api/v1",
+            "description": "アカウント管理（画面と同一オリジン）"
+          }
+        ],
+        "security": [
+          {
+            "UserSession": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "user": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "email": {
+                          "type": "string",
+                          "format": "email"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "email"
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "required": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "入力不正",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "認証が必要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "対象なし",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "レート制限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部エラー・保存枠不足等",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "一時利用不可",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "更新リクエストは同一Origin・X-MK-Request: 1・セッションCookieが必要です。公開設定は自鯖へ同期します。synced=falseの場合は反映を確認できていません。"
+      },
+      "delete": {
+        "summary": "ログアウト",
+        "tags": [
+          "アカウント・地震計管理"
+        ],
+        "servers": [
+          {
+            "url": "https://mk-net.mk-net.workers.dev/api/v1",
+            "description": "アカウント管理（画面と同一オリジン）"
+          }
+        ],
+        "security": [
+          {
+            "UserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-MK-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "synced": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "入力不正",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "認証が必要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "対象なし",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "レート制限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部エラー・保存枠不足等",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "一時利用不可",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "更新リクエストは同一Origin・X-MK-Request: 1・セッションCookieが必要です。公開設定は自鯖へ同期します。synced=falseの場合は反映を確認できていません。"
+      }
+    },
+    "/account/stations": {
+      "get": {
+        "summary": "自分が所有する地震計を取得",
+        "tags": [
+          "アカウント・地震計管理"
+        ],
+        "servers": [
+          {
+            "url": "https://mk-net.mk-net.workers.dev/api/v1",
+            "description": "アカウント管理（画面と同一オリジン）"
+          }
+        ],
+        "security": [
+          {
+            "UserSession": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "stations": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "station": {
+                            "$ref": "#/components/schemas/Station"
+                          },
+                          "isPublic": {
+                            "type": "boolean"
+                          },
+                          "updatedAt": {
+                            "type": "number"
+                          }
+                        },
+                        "required": []
+                      }
+                    },
+                    "maximumStations": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "入力不正",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "認証が必要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "対象なし",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "レート制限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部エラー・保存枠不足等",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "一時利用不可",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "更新リクエストは同一Origin・X-MK-Request: 1・セッションCookieが必要です。公開設定は自鯖へ同期します。synced=falseの場合は反映を確認できていません。"
+      },
+      "post": {
+        "summary": "地震計を非公開の下書きとして登録",
+        "tags": [
+          "アカウント・地震計管理"
+        ],
+        "servers": [
+          {
+            "url": "https://mk-net.mk-net.workers.dev/api/v1",
+            "description": "アカウント管理（画面と同一オリジン）"
+          }
+        ],
+        "security": [
+          {
+            "UserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-MK-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "下書き登録。tokenは一度だけ表示。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "station": {
+                      "$ref": "#/components/schemas/Station"
+                    },
+                    "isPublic": {
+                      "type": "boolean"
+                    },
+                    "token": {
+                      "type": "string"
+                    },
+                    "synced": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "入力不正",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "認証が必要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "対象なし",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "レート制限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部エラー・保存枠不足等",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "一時利用不可",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "更新リクエストは同一Origin・X-MK-Request: 1・セッションCookieが必要です。公開設定は自鯖へ同期します。synced=falseの場合は反映を確認できていません。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "latitude": {
+                    "type": "number",
+                    "minimum": -90,
+                    "maximum": 90
+                  },
+                  "longitude": {
+                    "type": "number",
+                    "minimum": -180,
+                    "maximum": 180
+                  },
+                  "sampleRate": {
+                    "type": "number",
+                    "minimum": 50,
+                    "maximum": 240
+                  },
+                  "sensor": {
+                    "type": "object",
+                    "properties": {
+                      "model": {
+                        "type": "string",
+                        "maxLength": 80
+                      },
+                      "rangeG": {
+                        "type": "number",
+                        "exclusiveMinimum": true,
+                        "minimum": 0,
+                        "description": "測定範囲 ±g。クラウド登録では必須。"
+                      },
+                      "resolutionBits": {
+                        "type": "number",
+                        "nullable": true
+                      },
+                      "noiseDensityUgSqrtHz": {
+                        "type": "number",
+                        "nullable": true
+                      },
+                      "accuracyMg": {
+                        "type": "number",
+                        "nullable": true,
+                        "minimum": 0,
+                        "exclusiveMinimum": true
+                      },
+                      "specificationNote": {
+                        "type": "string",
+                        "maxLength": 300
+                      }
+                    },
+                    "required": [
+                      "model",
+                      "rangeG",
+                      "resolutionBits",
+                      "noiseDensityUgSqrtHz"
+                    ]
+                  },
+                  "installation": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "demo": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "locationLabel": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "groundAmplification": {
+                    "type": "number",
+                    "nullable": true,
+                    "exclusiveMinimum": true,
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "groundAmplificationSource": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "notes": {
+                    "type": "string",
+                    "maxLength": 1000
+                  }
+                },
+                "required": [
+                  "name",
+                  "latitude",
+                  "longitude",
+                  "sampleRate",
+                  "sensor",
+                  "installation"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/account/stations/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{3,40}$"
+          },
+          "example": "mk-001"
+        }
+      ],
+      "put": {
+        "summary": "情報編集と公開・非公開設定",
+        "tags": [
+          "アカウント・地震計管理"
+        ],
+        "servers": [
+          {
+            "url": "https://mk-net.mk-net.workers.dev/api/v1",
+            "description": "アカウント管理（画面と同一オリジン）"
+          }
+        ],
+        "security": [
+          {
+            "UserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-MK-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "station": {
+                      "$ref": "#/components/schemas/Station"
+                    },
+                    "isPublic": {
+                      "type": "boolean"
+                    },
+                    "synced": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "入力不正",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "認証が必要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "対象なし",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "レート制限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部エラー・保存枠不足等",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "一時利用不可",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "更新リクエストは同一Origin・X-MK-Request: 1・セッションCookieが必要です。公開設定は自鯖へ同期します。synced=falseの場合は反映を確認できていません。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "latitude": {
+                    "type": "number",
+                    "minimum": -90,
+                    "maximum": 90
+                  },
+                  "longitude": {
+                    "type": "number",
+                    "minimum": -180,
+                    "maximum": 180
+                  },
+                  "sampleRate": {
+                    "type": "number",
+                    "minimum": 50,
+                    "maximum": 240
+                  },
+                  "sensor": {
+                    "type": "object",
+                    "properties": {
+                      "model": {
+                        "type": "string",
+                        "maxLength": 80
+                      },
+                      "rangeG": {
+                        "type": "number",
+                        "exclusiveMinimum": true,
+                        "minimum": 0,
+                        "description": "測定範囲 ±g。クラウド登録では必須。"
+                      },
+                      "resolutionBits": {
+                        "type": "number",
+                        "nullable": true
+                      },
+                      "noiseDensityUgSqrtHz": {
+                        "type": "number",
+                        "nullable": true
+                      },
+                      "accuracyMg": {
+                        "type": "number",
+                        "nullable": true,
+                        "minimum": 0,
+                        "exclusiveMinimum": true
+                      },
+                      "specificationNote": {
+                        "type": "string",
+                        "maxLength": 300
+                      }
+                    },
+                    "required": [
+                      "model",
+                      "rangeG",
+                      "resolutionBits",
+                      "noiseDensityUgSqrtHz"
+                    ]
+                  },
+                  "installation": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "demo": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "locationLabel": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "groundAmplification": {
+                    "type": "number",
+                    "nullable": true,
+                    "exclusiveMinimum": true,
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "groundAmplificationSource": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "notes": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "isPublic": {
+                    "type": "boolean"
+                  },
+                  "consent": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "latitude",
+                  "longitude",
+                  "sampleRate",
+                  "sensor",
+                  "installation",
+                  "isPublic"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "地震計を削除し、投稿キーを失効",
+        "tags": [
+          "アカウント・地震計管理"
+        ],
+        "servers": [
+          {
+            "url": "https://mk-net.mk-net.workers.dev/api/v1",
+            "description": "アカウント管理（画面と同一オリジン）"
+          }
+        ],
+        "security": [
+          {
+            "UserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-MK-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "synced": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "入力不正",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "認証が必要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "対象なし",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "レート制限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部エラー・保存枠不足等",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "一時利用不可",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "更新リクエストは同一Origin・X-MK-Request: 1・セッションCookieが必要です。公開設定は自鯖へ同期します。synced=falseの場合は反映を確認できていません。"
+      }
+    },
+    "/account/stations/{id}/key": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{3,40}$"
+          },
+          "example": "mk-001"
+        }
+      ],
+      "post": {
+        "summary": "投稿キーを再発行（旧キーは失効）",
+        "tags": [
+          "アカウント・地震計管理"
+        ],
+        "servers": [
+          {
+            "url": "https://mk-net.mk-net.workers.dev/api/v1",
+            "description": "アカウント管理（画面と同一オリジン）"
+          }
+        ],
+        "security": [
+          {
+            "UserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-MK-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string"
+                    },
+                    "synced": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "入力不正",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "認証が必要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "対象なし",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "レート制限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "内部エラー・保存枠不足等",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "一時利用不可",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "更新リクエストは同一Origin・X-MK-Request: 1・セッションCookieが必要です。公開設定は自鯖へ同期します。synced=falseの場合は反映を確認できていません。"
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "lastSequence": {
+            "type": "integer",
+            "description": "409時。次の番号はこの値+1。"
+          }
+        },
+        "required": []
+      },
+      "Station": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{3,40}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "latitude": {
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "longitude": {
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180
+          },
+          "sampleRate": {
+            "type": "number",
+            "minimum": 50,
+            "maximum": 240
+          },
+          "sensor": {
+            "type": "object",
+            "properties": {
+              "model": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "rangeG": {
+                "type": "number",
+                "exclusiveMinimum": true,
+                "minimum": 0,
+                "description": "測定範囲 ±g。クラウド登録では必須。"
+              },
+              "resolutionBits": {
+                "type": "number",
+                "nullable": true
+              },
+              "noiseDensityUgSqrtHz": {
+                "type": "number",
+                "nullable": true
+              },
+              "accuracyMg": {
+                "type": "number",
+                "nullable": true,
+                "minimum": 0,
+                "exclusiveMinimum": true
+              },
+              "specificationNote": {
+                "type": "string",
+                "maxLength": 300
+              }
+            },
+            "required": [
+              "model",
+              "rangeG",
+              "resolutionBits",
+              "noiseDensityUgSqrtHz"
+            ]
+          },
+          "installation": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "demo": {
+            "type": "boolean",
+            "default": false
+          },
+          "locationLabel": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "groundAmplification": {
+            "type": "number",
+            "nullable": true,
+            "exclusiveMinimum": true,
+            "minimum": 0,
+            "maximum": 100
+          },
+          "groundAmplificationSource": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "latitude",
+          "longitude",
+          "sampleRate",
+          "sensor",
+          "installation"
+        ]
+      },
+      "PublicRegistration": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "latitude": {
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "longitude": {
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180
+          },
+          "sampleRate": {
+            "type": "number",
+            "minimum": 50,
+            "maximum": 240
+          },
+          "sensor": {
+            "type": "object",
+            "properties": {
+              "model": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "rangeG": {
+                "type": "number",
+                "exclusiveMinimum": true,
+                "minimum": 0,
+                "description": "測定範囲 ±g。クラウド登録では必須。"
+              },
+              "resolutionBits": {
+                "type": "number",
+                "nullable": true
+              },
+              "noiseDensityUgSqrtHz": {
+                "type": "number",
+                "nullable": true
+              },
+              "accuracyMg": {
+                "type": "number",
+                "nullable": true,
+                "minimum": 0,
+                "exclusiveMinimum": true
+              },
+              "specificationNote": {
+                "type": "string",
+                "maxLength": 300
+              }
+            },
+            "required": [
+              "model",
+              "rangeG",
+              "resolutionBits",
+              "noiseDensityUgSqrtHz"
+            ]
+          },
+          "installation": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "demo": {
+            "type": "boolean",
+            "default": false
+          },
+          "consent": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "観測点情報と送信データの公開を確認。"
+          }
+        },
+        "required": [
+          "name",
+          "latitude",
+          "longitude",
+          "sampleRate",
+          "sensor",
+          "installation",
+          "consent"
+        ]
+      },
+      "Status": {
+        "type": "object",
+        "properties": {
+          "online": {
+            "type": "boolean"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "intensity": {
+            "type": "number",
+            "nullable": true
+          },
+          "class": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "0",
+              "1",
+              "2",
+              "3",
+              "4",
+              "5弱",
+              "5強",
+              "6弱",
+              "6強",
+              "7",
+              null
+            ]
+          },
+          "pgaGal": {
+            "type": "number",
+            "nullable": true
+          },
+          "lastSampleAt": {
+            "type": "number",
+            "nullable": true
+          },
+          "windowSeconds": {
+            "type": "number"
+          },
+          "clipped": {
+            "type": "boolean"
+          }
+        },
+        "required": []
+      },
+      "PublicStation": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Station"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "$ref": "#/components/schemas/Status"
+              }
+            },
+            "required": []
+          }
+        ]
+      },
+      "Batch": {
+        "type": "object",
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "startedAt": {
+            "type": "number",
+            "description": "UTC Unix epoch ミリ秒。受信時刻の前後120秒以内。"
+          },
+          "sampleRate": {
+            "type": "number",
+            "minimum": 50,
+            "maximum": 240,
+            "description": "観測点の登録値と一致。"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "gal"
+            ]
+          },
+          "sensorModel": {
+            "type": "string",
+            "description": "任意。指定時は登録機種と一致する必要があります。LSM6DSV16X/TRは同一機種扱い。切替途中の混在防止に使用。"
+          },
+          "samples": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "minItems": 1,
+            "maxItems": 480,
+            "description": "[水平①,水平②,上下]。等間隔・最大2秒分。各軸はセンサー範囲内。重力込み可。終端は5秒より先の未来不可。"
+          }
+        },
+        "required": [
+          "sequence",
+          "startedAt",
+          "sampleRate",
+          "unit",
+          "samples"
+        ]
+      },
+      "Health": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          },
+          "backend": {
+            "type": "string"
+          },
+          "pcRequired": {
+            "type": "boolean"
+          },
+          "waveformStorage": {
+            "type": "string",
+            "enum": [
+              "memory"
+            ]
+          },
+          "waveformRetentionSeconds": {
+            "type": "integer",
+            "enum": [
+              120
+            ]
+          },
+          "storageReadOnly": {
+            "type": "boolean"
+          },
+          "pushPaused": {
+            "type": "boolean"
+          }
+        },
+        "required": []
+      },
+      "PushRequest": {
+        "type": "object",
+        "properties": {
+          "stationId": {
+            "type": "string"
+          },
+          "threshold": {
+            "type": "number",
+            "enum": [
+              0.5,
+              1.5,
+              2.5,
+              3.5,
+              4.5,
+              5,
+              5.5,
+              6,
+              6.5
+            ]
+          },
+          "subscription": {
+            "type": "object",
+            "properties": {
+              "endpoint": {
+                "type": "string",
+                "format": "uri",
+                "description": "ブラウザーPushManagerが返すHTTPS URL。"
+              },
+              "keys": {
+                "type": "object",
+                "properties": {
+                  "p256dh": {
+                    "type": "string"
+                  },
+                  "auth": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "p256dh",
+                  "auth"
+                ]
+              }
+            },
+            "required": [
+              "endpoint",
+              "keys"
+            ]
+          }
+        },
+        "required": [
+          "stationId",
+          "threshold",
+          "subscription"
+        ]
+      }
+    },
+    "securitySchemes": {
+      "AdminToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "観測点を登録する管理者トークン"
+      },
+      "StationToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "各観測点の投稿トークン"
+      },
+      "SubscriptionToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "登録時に返された通知解除トークン"
+      },
+      "UserSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-mk_session",
+        "description": "メール確認後に設定されるSecure・HttpOnly・SameSite=StrictのセッションCookie。有効7日。"
+      }
+    }
+  }
+}
