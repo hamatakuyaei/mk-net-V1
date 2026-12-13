@@ -23,7 +23,8 @@ import (
 )
 
 const (
-	RingBufferSamples = 1000 // 10 seconds @ 100 Hz per station (~32 KB)
+	RingBufferSamples = 6000 // 60 seconds @ 100 Hz per station (~240 KB)
+	pgaWindowSamples  = 1000 // 10 seconds @ 100 Hz for MaxPGAGal10s summary
 	dedupWindowSize   = 64
 	nodeStaleAfter    = 20 * time.Second
 )
@@ -393,8 +394,13 @@ func (h *Hub) Snapshots() []StationSnapshot {
 	for _, st := range list {
 		st.mu.Lock()
 		maxPGA := st.lastPGAGal
-		for i := 0; i < st.ringCount; i++ {
-			r := &st.ring[i]
+		scan := st.ringCount
+		if scan > pgaWindowSamples {
+			scan = pgaWindowSamples
+		}
+		for i := 0; i < scan; i++ {
+			idx := (st.ringIdx - 1 - i + RingBufferSamples) % RingBufferSamples
+			r := &st.ring[idx]
 			gx := float64(r.AccelXUg) * 9.80665e-4
 			gy := float64(r.AccelYUg) * 9.80665e-4
 			gz := float64(r.AccelZUg) * 9.80665e-4
@@ -420,6 +426,35 @@ func (h *Hub) Snapshots() []StationSnapshot {
 
 	sort.Slice(out, func(i, j int) bool { return out[i].StationID < out[j].StationID })
 	return out
+}
+
+// RecentWaveform returns up to maxSamples most recent samples for stationID in chronological order.
+// Used by /v1/waveform to serve instant live waveforms before Hugging Face hourly uploads.
+func (h *Hub) RecentWaveform(stationID uint32, maxSamples int) ([]SampleRecord, bool) {
+	if maxSamples <= 0 || maxSamples > RingBufferSamples {
+		maxSamples = RingBufferSamples
+	}
+
+	h.mu.RLock()
+	st, ok := h.stations[stationID]
+	h.mu.RUnlock()
+	if !ok {
+		return nil, false
+	}
+
+	st.mu.Lock()
+	defer st.mu.Unlock()
+
+	n := st.ringCount
+	if n > maxSamples {
+		n = maxSamples
+	}
+	out := make([]SampleRecord, n)
+	start := (st.ringIdx - n + RingBufferSamples) % RingBufferSamples
+	for i := 0; i < n; i++ {
+		out[i] = st.ring[(start+i)%RingBufferSamples]
+	}
+	return out, true
 }
 
 func formatHex32(v uint32) string {

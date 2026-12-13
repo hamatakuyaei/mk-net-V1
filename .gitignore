@@ -7,6 +7,8 @@ data/
 *.log
 firmware/config.h
 firmware/mk-net/config.h
+legacy-v1/firmware/mk-net/config.h
+examples/**/config.h
 worker-configuration.d.ts
 firmware/build/
 firmware/vendor/
@@ -20,5 +22,12 @@ tmp/
 *.elf
 *.hex
 .env.*
+!.env.example
 !.env.*.example
 .dev.vars.*
+build/
+archiver/.venv/
+__pycache__/
+*.pyc
+deploy/stations_metadata.json
+deploy/data/

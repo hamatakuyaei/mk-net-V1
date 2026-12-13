@@ -1,0 +1,76 @@
+# MK-Net All-in-One Server Stack (1-node start -> seamless N-node expansion)
+#   1. mknet-ingest   : Ultra-low-latency Go server (WSS /v1/mknet + live /v1/waveform + Method-B gossip)
+#   2. mknet-archiver : Low-wear RAM-buffered Parquet archiver (HF hourly + nightly compact + Zenodo monthly)
+#   3. cloudflared    : Zero-port-forwarding Cloudflare Tunnel (optional profile: --profile tunnel)
+#
+# Quickstart:
+#   cp .env.example .env && cp stations_metadata.example.json stations_metadata.json
+#   # Edit .env with your HF_REPO_ID, HF_TOKEN, ZENODO_TOKEN, MKNET_PUBLIC_URL
+#   docker compose up -d --build
+#   # With bundled Cloudflare Tunnel:
+#   docker compose --profile tunnel up -d --build
+
+services:
+  mknet-ingest:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.ingest
+    container_name: mknet-ingest
+    restart: unless-stopped
+    command:
+      - "--node=${MKNET_NODE_ID:-mknet-node-1}"
+      - "--http=0.0.0.0:8080"
+      - "--seeds=${MKNET_SEEDS:-}"
+      - "--advertise-peer=${MKNET_PUBLIC_URL:-}"
+      - "--advertise-ingest=${MKNET_PUBLIC_URL:-}"
+      - "--peer-token=${MKNET_PEER_TOKEN:-}"
+      - "--max-peers=${MKNET_MAX_PEERS:-4}"
+      - "--ttl=${MKNET_TTL:-4}"
+    ports:
+      # Bound to loopback only (exposed securely via Cloudflare Tunnel)
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+  mknet-archiver:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.archiver
+    container_name: mknet-archiver
+    restart: unless-stopped
+    depends_on:
+      mknet-ingest:
+        condition: service_healthy
+    environment:
+      MKNET_SUBSCRIBE_URL: "ws://mknet-ingest:8080/v1/mknet?role=subscriber"
+      WORK_DIR: "/tmp/mknet-ram"
+      ARCHIVE_DIR: "/data/archive"
+      STATIONS_METADATA_PATH: "/config/stations_metadata.json"
+      HF_REPO_ID: "${HF_REPO_ID:-}"
+      HF_TOKEN: "${HF_TOKEN:-}"
+      HF_PRIVATE: "${HF_PRIVATE:-false}"
+      ZENODO_TOKEN: "${ZENODO_TOKEN:-}"
+      ZENODO_SANDBOX: "${ZENODO_SANDBOX:-true}"
+      ZENODO_AUTO_PUBLISH: "${ZENODO_AUTO_PUBLISH:-false}"
+      ZENODO_CREATOR_NAME: "${ZENODO_CREATOR_NAME:-MK-Net Project}"
+      ZENODO_AFFILIATION: "${ZENODO_AFFILIATION:-MK-Net Citizen Strong-Motion Network}"
+      ZENODO_COMMUNITY: "${ZENODO_COMMUNITY:-}"
+      DRY_RUN: "${DRY_RUN:-false}"
+    # Mount tmpfs in RAM for hourly staging -> ZERO SSD/SD wear during hourly uploads!
+    tmpfs:
+      - /tmp/mknet-ram:size=512M,mode=1777
+    volumes:
+      - ./data/archive:/data/archive
+      - ./stations_metadata.json:/config/stations_metadata.json:ro
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: mknet-cloudflared
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    depends_on:
+      - mknet-ingest
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARED_TOKEN}

@@ -65,22 +65,22 @@ NODE_ID=mknet-2 SEED_URL=wss://node1.example.com/v1/mknet PUBLIC_URL=wss://node2
 
 ---
 
-## 4. 現行 `mk-net-selfhost` との結合状況（完了済み）
-1. **サーバー統合（Node.js + Cloudflare Tunnel そのまま稼働）**:
-   - `server/mknet-v2.js` に `protocol-v2/include/mknet_proto.h` と 100% ワイヤー互換の 32 バイトバイナリコーデック・O(1) 64-bit 重複排除・方法 B `MKNET_MSG_CLUSTER_LIST` 配信・下流 subscriber 中継・ACK 内 OLED 震度ステータス返送を実装し、`server/index.js`（`/v1/mknet`, `/v1/bootstrap`, `/v1/mknet/health`）および `worker/observation-service.js`（`ingestStreamBatch`）へ統合済み。
-   - Windows の Application Control（WDAC）により未署名 Go バイナリがブロックされる環境でも、署名済み `node.exe` でそのまま稼働し、将来 Linux/Raspberry Pi に Go 版 `mknet-ingest` を追加した際も同一プロトコルで相互接続可能。
-2. **ESP32 ファームウェア刷新（`firmware/mk-net/`）**:
-   - `firmware/mk-net/mk-net.ino` / `mknet_proto.h` / `oled.h` / `adxl335.h` を MK-Net v2（永続 WSS Binary + 方法 B NVS 永続化 + 64 スロット静的リプレイバッファ + `WiFi.setSleep(false)`）へ移行済み。
-   - LSM6DSV16XTR は内蔵 I2C レジスタドライバにより外部センサーライブラリ無しでも 120 Hz FIFO＋ST AN5763 タイムスタンプ補間＋±2g（61 µg/LSB）で直接 `int32` マイクロ g 送信可能。OLED 表示も `ArduinoJson` 不要のゼロヒープバイナリデコードへ移行済み。
-   - `scripts/prepare-firmware.mjs` は既存 `.env` から `MK_WS_ENTRY_URL` と `MK_STATION_NUMERIC_ID` を自動生成。
+## 4. 実機・現行システムとの統合状況（完了済み・ルート昇格後）
+1. **リポジトリ構成の整理**:
+   - MK-Net v2（Go インジェスト `server/`・RAM バッファ型 Parquet アーカイバ `archiver/`・Docker/systemd `deploy/`・C99 コア `include/`, `src/`・サンプル `examples/`）をリポジトリルートへ昇格し、旧版 Node.js/Workers/Web UI 一式を `legacy-v1/` へ整理済み。
+2. **実機検証済み ESP32 ファームウェア（LSM6DSV16XTR + OLED + WSS Binary）**:
+   - `legacy-v1/firmware/mk-net/` および `examples/esp32_arduino/mknet_esp32_lsm6dsv16x/` に、120 Hz FIFO＋ST AN5763 タイムスタンプ補間・12 サンプル連結送信（384 B / 100 ms 周期）・64 スロット静的リプレイバッファ・ルート CA 検証・方法 B NVS 永続化・ゼロヒープ OLED 震度表示を備えた実機ファームウェアを配置済み。
+   - Go 版 `server/internal/transport/ws_ingest.go` も連結マルチフレーム（最大 4096 B）デコードに対応済みのため、同一 ESP32 ファームウェアが Node.js 版・Go 版のどちらにもそのまま接続可能。
+3. **`legacy-v1/` Node.js サーバーの MK-Net v2 統合**:
+   - Windows の Application Control 環境下でも署名済み `node.exe` でそのまま稼働できるよう、`legacy-v1/server/mknet-v2.js`・`legacy-v1/server/index.js`・`legacy-v1/worker/observation-service.js` へ `/v1/mknet`（`/v1/bootstrap`, `/v1/mknet/health`, `?role=subscriber` 含む）を統合し、実機での 1 時間超連続無欠損稼働を確認済み。
 
 ---
 
 ## 5. 現行版の接続不安定原因と対処状況
 詳細なやり取りは [CHAT_HISTORY.md](./CHAT_HISTORY.md) を参照。
 
-1. **`firmware/mk-net/mk-net.ino`**: 毎秒 HTTP POST（`http.setReuse(true)` + 6.2 KB JSON）を廃止し、永続 WSS Binary（32 B 固定フレーム・64 スロット静的リプレイバッファ・ルート CA 検証有効）へ移行して対処済み。
-2. **`server/index.js`**: `server.keepAliveTimeout = 95000; server.headersTimeout = 96000;` を設定し、Cloudflare Tunnel（90 秒）との 502 ミスマッチを解消済み。
+1. **`legacy-v1/firmware/mk-net/mk-net.ino`**: 毎秒 HTTP POST（`http.setReuse(true)` + 6.2 KB JSON）を廃止し、永続 WSS Binary（12 サンプル連結 384 B / 100 ms 周期・64 スロット静的リプレイバッファ・ルート CA 検証有効）へ移行して対処済み。
+2. **`legacy-v1/server/index.js`**: `server.keepAliveTimeout = 95000; server.headersTimeout = 96000;` を設定し、Cloudflare Tunnel（90 秒）との 502 ミスマッチを解消済み。
 3. **1 秒バッチ × 5 秒タイムアウト連鎖**: 永続 WSS＋0.5 秒マイクロバッチ統合＋64 スロットリプレイにより解消済み。
 4. **SNTP 補正 vs `batch.startedAt >= cursor.nextAt - 2`**: MK-Net v2 ストリームではサーバー側連続タイムスタンプアンカー（`ingestStreamBatch`）により巻き戻り 400 を構造的に解消済み。
 5. **単一直列キュー＋ホットパスでの `publicRegistry.refresh()`**: MK-Net v2 WebSocket インジェストを HTTP キューから完全分離し、`ObservationService.fetch` でもキャッシュ済み時は `publicRegistry.refresh()` を非同期バックグラウンド実行へ変更済み。

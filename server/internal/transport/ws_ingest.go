@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,9 +27,10 @@ type HTTPServer struct {
 
 func (s *HTTPServer) Handler() http.Handler {
 	mux := http.NewServeMux()
-	// Health, metrics & cluster topology APIs
+	// Health, metrics, live public waveform & cluster topology APIs
 	mux.HandleFunc("/healthz", s.handleHealthz)
 	mux.HandleFunc("/v1/stations", s.handleStations)
+	mux.HandleFunc("/v1/waveform", s.handleWaveform)
 	mux.HandleFunc("/v1/cluster", s.handleCluster)
 	mux.HandleFunc("/v1/bootstrap", s.handleBootstrap)
 	mux.HandleFunc("/metrics", s.handleMetrics)
@@ -59,27 +61,76 @@ func (s *HTTPServer) handleUnifiedWS(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func setPublicReadHeaders(w http.ResponseWriter, contentType string) {
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+}
+
 func (s *HTTPServer) handleHealthz(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
+	setPublicReadHeaders(w, "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = fmt.Fprintf(w, `{"status":"ok","node":%q,"peers":%d}`,
 		s.Hub.NodeID(), s.Hub.PeerCount())
 }
 
 func (s *HTTPServer) handleStations(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
+	setPublicReadHeaders(w, "application/json")
 	_ = json.NewEncoder(w).Encode(s.Hub.Snapshots())
 }
 
+// handleWaveform serves up to 60 seconds of live in-memory 100 Hz waveform data
+// for instant public display before hourly Hugging Face uploads.
+// Query params: ?station=0x4D4B0001 (or decimal) &seconds=60 (1..60)
+func (s *HTTPServer) handleWaveform(w http.ResponseWriter, r *http.Request) {
+	setPublicReadHeaders(w, "application/json")
+	stParam := strings.TrimSpace(r.URL.Query().Get("station"))
+	if stParam == "" {
+		http.Error(w, `{"error":"station query parameter required"}`, http.StatusBadRequest)
+		return
+	}
+	id64, err := strconv.ParseUint(stParam, 0, 32)
+	if err != nil {
+		http.Error(w, `{"error":"invalid station id"}`, http.StatusBadRequest)
+		return
+	}
+
+	seconds := 60
+	if secStr := strings.TrimSpace(r.URL.Query().Get("seconds")); secStr != "" {
+		if v, err := strconv.Atoi(secStr); err == nil && v >= 1 && v <= 60 {
+			seconds = v
+		}
+	}
+
+	samples, ok := s.Hub.RecentWaveform(uint32(id64), seconds*100)
+	if !ok {
+		http.Error(w, `{"error":"station not found"}`, http.StatusNotFound)
+		return
+	}
+
+	type waveformResp struct {
+		StationID   uint32             `json:"station_id"`
+		Unit        string             `json:"unit"`
+		SampleCount int                `json:"sample_count"`
+		Samples     []hub.SampleRecord `json:"samples"`
+	}
+	_ = json.NewEncoder(w).Encode(waveformResp{
+		StationID:   uint32(id64),
+		Unit:        "micro_g",
+		SampleCount: len(samples),
+		Samples:     samples,
+	})
+}
+
 func (s *HTTPServer) handleCluster(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
+	setPublicReadHeaders(w, "application/json")
 	_ = json.NewEncoder(w).Encode(s.Hub.ClusterNodes())
 }
 
 // handleBootstrap returns newline-separated healthy ingest URLs (plain text) for
 // lightweight HTTPS bootstrap or curl diagnostics.
 func (s *HTTPServer) handleBootstrap(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	setPublicReadHeaders(w, "text/plain; charset=utf-8")
 	urls := s.Hub.HealthyIngestURLs(0)
 	_, _ = fmt.Fprintln(w, strings.Join(urls, "\n"))
 }
@@ -118,13 +169,13 @@ func (s *HTTPServer) handleESPStream(w http.ResponseWriter, r *http.Request) {
 		ackEvery = 10
 	}
 
-	var rxBuf [proto.MKNetMaxFrameSize]byte
+	var rxBuf [4096]byte
 	var ackBuf [proto.MKNetHeaderSize]byte
 	var frame proto.MKNetFrame
 	var sinceAck uint32
 
 	for {
-		_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
+		_ = conn.SetReadDeadline(time.Now().Add(20 * time.Second))
 		op, payload, err := conn.ReadFrame(rxBuf[:])
 		if err != nil {
 			return
@@ -132,41 +183,53 @@ func (s *HTTPServer) handleESPStream(w http.ResponseWriter, r *http.Request) {
 		if op != ws.OpBinary {
 			continue
 		}
-		if err := proto.DecodeMKNet(payload, &frame); err != nil {
-			continue
-		}
 
-		switch frame.MsgType {
-		case proto.MsgSample:
-			s.Hub.Ingest(&frame, payload, "wss", 0, s.Hub.DefaultTTL())
-			sinceAck++
-			if sinceAck >= ackEvery || (frame.Flags&proto.FlagAckReq) != 0 {
-				n := proto.EncodeAck(ackBuf[:], proto.MsgAck, frame.StationID,
+		// Support both single 32-byte frames and coalesced multi-frame batches (e.g. 12 x 32 B = 384 B)
+		for off := 0; off+proto.MKNetHeaderSize <= len(payload); {
+			extraLen := int(payload[off+3])
+			frameLen := proto.MKNetHeaderSize + extraLen
+			if off+frameLen > len(payload) {
+				break
+			}
+			slice := payload[off : off+frameLen]
+			off += frameLen
+
+			if err := proto.DecodeMKNet(slice, &frame); err != nil {
+				break
+			}
+
+			switch frame.MsgType {
+			case proto.MsgSample:
+				s.Hub.Ingest(&frame, slice, "wss", 0, s.Hub.DefaultTTL())
+				sinceAck++
+				if sinceAck >= ackEvery || (frame.Flags&proto.FlagAckReq) != 0 {
+					n := proto.EncodeAck(ackBuf[:], proto.MsgAck, frame.StationID,
+						frame.SessionID, frame.SeqNo, frame.EspTsUs, time.Now().UTC().UnixMicro())
+					_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+					if err := conn.WriteBinary(ackBuf[:n]); err != nil {
+						return
+					}
+					sinceAck = 0
+
+					// Live push updated cluster directory if any server joined or left!
+					if curVer := s.Hub.TopologyVersion(); curVer != lastTopoVer {
+						lastTopoVer = curVer
+						if lf := s.Hub.ClusterIngestListFrameForStation(frame.StationID); lf != nil {
+							_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+							if err := conn.WriteBinary(lf); err != nil {
+								return
+							}
+						}
+					}
+				}
+
+			case proto.MsgTimeSyncReq:
+				n := proto.EncodeAck(ackBuf[:], proto.MsgTimeSyncResp, frame.StationID,
 					frame.SessionID, frame.SeqNo, frame.EspTsUs, time.Now().UTC().UnixMicro())
 				_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 				if err := conn.WriteBinary(ackBuf[:n]); err != nil {
 					return
 				}
-				sinceAck = 0
-
-				// Live push updated cluster directory if any server joined or left!
-				if curVer := s.Hub.TopologyVersion(); curVer != lastTopoVer {
-					lastTopoVer = curVer
-					if lf := s.Hub.ClusterIngestListFrameForStation(frame.StationID); lf != nil {
-						_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-						if err := conn.WriteBinary(lf); err != nil {
-							return
-						}
-					}
-				}
-			}
-
-		case proto.MsgTimeSyncReq:
-			n := proto.EncodeAck(ackBuf[:], proto.MsgTimeSyncResp, frame.StationID,
-				frame.SessionID, frame.SeqNo, frame.EspTsUs, time.Now().UTC().UnixMicro())
-			_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-			if err := conn.WriteBinary(ackBuf[:n]); err != nil {
-				return
 			}
 		}
 	}
