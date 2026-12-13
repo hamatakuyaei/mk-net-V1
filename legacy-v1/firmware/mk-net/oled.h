@@ -1,6 +1,6 @@
 #pragma once
 #include <Adafruit_SSD1306.h>
-#include <ArduinoJson.h>
+#include "mknet_proto.h"
 
 // A separate hardware controller keeps display traffic off the sensor's Wire bus.
 TwoWire displayWire(1);
@@ -17,27 +17,19 @@ void initDisplay(){
   for(uint8_t a:{0x3C,0x3D}){displayWire.beginTransmission(a);if(displayWire.endTransmission()==0){address=a;break;}}
   if(address)oledReady=oled.begin(SSD1306_SWITCHCAPVCC,address,true,false);
   if(!oledReady){Serial.println("OLED not found at 0x3C/0x3D (SDA21/SCL22)");return;}
-  oled.clearDisplay();oled.setTextColor(SSD1306_WHITE);oled.setTextSize(1);oled.setCursor(0,0);oled.print("MK-NET starting...");oled.display();
+  oled.clearDisplay();oled.setTextColor(SSD1306_WHITE);oled.setTextSize(1);oled.setCursor(0,0);oled.print("MK-NET v2 starting...");oled.display();
   Serial.printf("OLED ready: SDA21/SCL22 address 0x%02X\n",address);
 }
 
-void acceptDisplayReading(const String &response){
-  JsonDocument document;
-  if(deserializeJson(document,response))return;
-  JsonObjectConst status=document["status"];
+void acceptBinaryDisplayReading(const mknet_shindo_t &sh){
+  if(!sh.online)return;
+  static const char *const LABELS[10]={"0","1","2","3","4","5-","5+","6-","6+","7"};
   DisplayReading next;
-  if(status.isNull()||!status["online"].as<bool>())return;
-  const char *label=status["class"]|"";
-  // The Japanese weak/strong classes are rendered as '-' / '+' on this ASCII font.
-  const char *ascii=nullptr;
-  if(!strcmp(label,"5弱"))ascii="5-";else if(!strcmp(label,"5強"))ascii="5+";
-  else if(!strcmp(label,"6弱"))ascii="6-";else if(!strcmp(label,"6強"))ascii="6+";
-  else if(strlen(label)==1&&label[0]>='0'&&label[0]<='7')ascii=label;
-  if(ascii&&!status["intensity"].isNull()&&status["intensity"].is<float>()){
-    next.intensity=status["intensity"].as<float>();
-    if(isfinite(next.intensity))snprintf(next.label,sizeof(next.label),"%s",ascii);
+  if(sh.has_intensity&&sh.class_code<10&&sh.intensity_x100>-32768){
+    next.intensity=sh.intensity_x100/100.0f;
+    snprintf(next.label,sizeof(next.label),"%s",LABELS[sh.class_code]);
   }
-  next.ready=status["ready"].as<bool>();next.clipped=status["clipped"].as<bool>();next.receivedAt=millis();
+  next.ready=sh.ready;next.clipped=sh.clipped;next.receivedAt=millis();
   portENTER_CRITICAL(&displayMux);displayReading=next;portEXIT_CRITICAL(&displayMux);
 }
 
@@ -47,7 +39,7 @@ void renderDisplay(){
   const bool wifi=WiFi.status()==WL_CONNECTED;
   const bool fresh=reading.receivedAt&&uint32_t(millis()-reading.receivedAt)<10000;
   oled.clearDisplay();oled.setTextColor(SSD1306_WHITE);oled.setTextWrap(false);
-  oled.setTextSize(1);oled.setCursor(0,0);oled.print(selectedSensorName());oled.print(" REF");
+  oled.setTextSize(1);oled.setCursor(0,0);oled.print(selectedSensorName());oled.print(" v2");
   oled.setTextSize(4);oled.setCursor(0,13);oled.print(sensorAvailable&&wifi&&fresh&&!reading.clipped&&!profileMismatch?reading.label:"--");
   oled.setTextSize(1);oled.setCursor(0,48);
   if(!sensorAvailable)oled.print("NO SENSOR");

@@ -34,12 +34,12 @@
 ├── include/         # C99 共通ヘッダ (mknet_proto.h, uldp.h, uldp_esp.h, uldp_accel_pkt.h)
 ├── src/             # C99 コア実装 (mallocゼロ・ULDP プロトコルエンジン & ESP32/POSIX アダプタ)
 ├── esp/             # ESP-IDF コンポーネント定義
-├── examples/        # ESP32 (ESP-IDF / Arduino) クライアント・サーバーサンプル
+├── examples/        # ESP32 (ESP-IDF / Arduino) クライアント・サーバーサンプル（実機検証済み LSM6DSV16XTR + OLED 版含む）
 ├── tests/           # C99 ユニット・カオス・非対称・ESP32 100 Hz テスト
 ├── bench/           # CPU / UDP RTT / スループット / ロス回復ベンチマーク
 ├── docs/            # PROTOCOL_SPEC.md, ULDP_HANDOFF.md, CHAT_HISTORY.md
 ├── Makefile         # ビルド・テスト・ベンチマーク
-└── legacy-v1/       # 旧バージョン（Node.js / Workers / 旧ファームウェア）アーカイブ
+└── legacy-v1/       # 旧バージョン（Node.js + MK-Net v2 互換受信 / Workers / 実機ファームウェア）アーカイブ
 ```
 
 ---

@@ -8,6 +8,7 @@ import {openStore,equalSecret} from './store.js';
 import {ObservationService} from '../worker/observation-service.js';
 import {RemoteRegistry} from './registry.js';
 import {withApiCors,apiPreflight} from '../shared/api-cors.js';
+import {MknetV2Ingest,MKNET_MAX_FRAME_SIZE} from './mknet-v2.js';
 
 // HTTP, WebSocket, filtering and push run in Node.js. No Cloudflare runtime required.
 export function createApp(env=process.env){
@@ -16,6 +17,10 @@ export function createApp(env=process.env){
   const allowed=new Set((env.ALLOWED_ORIGINS||'').split(',').filter(Boolean));
   const direct=env.DIRECT_PUBLIC==='true';
   const app=express(),server=createServer(app),wss=new WebSocketServer({noServer:true,maxPayload:1024});
+  // Keep-Alive > Cloudflare Tunnel idle timeout (90s) to prevent periodic 502 races.
+  server.keepAliveTimeout=95000;
+  server.headersTimeout=96000;
+  const wssMknet=new WebSocketServer({noServer:true,maxPayload:4096});
   const pending=new Set();
   const broadcast=(message,id)=>{const body=JSON.stringify(message);for(const ws of wss.clients){
     if(ws.readyState!==WebSocket.OPEN||(id&&ws.stationId&&id!==ws.stationId))continue;
@@ -23,6 +28,7 @@ export function createApp(env=process.env){
   }};
   const registry=env.REGISTRY_URL?new RemoteRegistry(env,db):undefined;
   const service=new ObservationService(db,{...env,SELF_HOSTED:'true'}, {publicRegistry:registry,broadcast,waitUntil:p=>{pending.add(p);p.finally(()=>pending.delete(p));}});
+  const mknetV2=new MknetV2Ingest(service,env);
   if(registry)registry.onChange=(before,after)=>{
     for(const [id,old] of before){const row=after.get(id);if(!row||row.is_public===0||old.is_public!==row.is_public||old.metadata!==row.metadata){service.live.delete(id);service.engine.states.delete(id);}}
     broadcast({type:'stations',stations:service.list()});
@@ -35,6 +41,15 @@ export function createApp(env=process.env){
   app.use(async(req,res)=>{
     try{
       if(!authorized(req))return res.status(403).json({error:'origin authentication required'});
+      if(req.path==='/v1/bootstrap'&&req.method==='GET'){
+        res.setHeader('Cache-Control','no-store');
+        res.setHeader('Content-Type','text/plain; charset=utf-8');
+        return res.status(200).send(mknetV2.healthyIngestUrls(0).join('\n')+'\n');
+      }
+      if(req.path==='/v1/mknet/health'&&req.method==='GET'){
+        res.setHeader('Cache-Control','no-store');
+        return res.status(200).json({ok:true,protocol:'mknet-v2',clusterUrls:mknetV2.healthyIngestUrls(0),stats:mknetV2.stats});
+      }
       if(req.path.startsWith('/internal/')){
         res.setHeader('Cache-Control','no-store');
         if(!env.ORIGIN_SECRET||!equalSecret(req.headers.authorization,'Bearer '+env.ORIGIN_SECRET))return res.status(401).json({error:'authentication required'});
@@ -62,24 +77,58 @@ export function createApp(env=process.env){
     }catch(error){res.status(error.status||500).json({error:error.status?error.message:'internal error'});}
   });
   app.use((error,_req,res,_next)=>res.status(error.status||500).json({error:error.status===413?'payload too large':'invalid request'}));
+  const rejectUpgrade=(socket,status,message)=>{socket.write(`HTTP/1.1 ${status} ${message}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);socket.destroy();};
   server.on('upgrade',(req,socket,head)=>{
     const url=new URL(req.url,'http://localhost');
-    if(url.pathname!=='/ws'||!authorized(req)||!originAllowed(req)||wss.clients.size>=500){socket.destroy();return;}
-    wss.handleUpgrade(req,socket,head,ws=>{
-      ws.stationId=url.searchParams.get('station');ws.alive=true;
-      ws.on('pong',()=>{ws.alive=true;});ws.on('error',()=>{});
-      ws.on('message',data=>{if(data.toString()==='ping')ws.send('pong');else ws.close(1008,'read only');});
-      ws.send(JSON.stringify({type:'stations',stations:service.list()}));
-    });
+    if(url.pathname==='/ws'){
+      if(!authorized(req)||!originAllowed(req)||wss.clients.size>=500){socket.destroy();return;}
+      wss.handleUpgrade(req,socket,head,ws=>{
+        ws.stationId=url.searchParams.get('station');ws.alive=true;
+        ws.on('pong',()=>{ws.alive=true;});ws.on('error',()=>{});
+        ws.on('message',data=>{if(data.toString()==='ping')ws.send('pong');else ws.close(1008,'read only');});
+        ws.send(JSON.stringify({type:'stations',stations:service.list()}));
+      });
+      return;
+    }
+    if(url.pathname==='/v1/mknet'||url.pathname==='/v1/stream'||url.pathname==='/v1/subscribe'){
+      if(!authorized(req)||wssMknet.clients.size>=500){rejectUpgrade(socket,403,'Forbidden');return;}
+      const role=(req.headers['x-mknet-role']||url.searchParams.get('role')||(url.pathname==='/v1/subscribe'?'subscriber':'station')).toLowerCase().trim();
+      if(role==='subscriber'||role==='sub'){
+        if(!mknetV2.authorizeSubscriber(req)){rejectUpgrade(socket,401,'Unauthorized');return;}
+        wssMknet.handleUpgrade(req,socket,head,ws=>{
+          ws.alive=true;ws.missedPongs=0;
+          ws.on('pong',()=>{ws.alive=true;ws.missedPongs=0;});ws.on('error',()=>{});
+          mknetV2.attachSubscriber(ws);
+        });
+        return;
+      }
+      const authInfo=mknetV2.authorizeStation(req,url);
+      if(!authInfo.ok){rejectUpgrade(socket,authInfo.status,authInfo.status===409?'Conflict':'Unauthorized');return;}
+      wssMknet.handleUpgrade(req,socket,head,ws=>{
+        ws.alive=true;ws.missedPongs=0;
+        ws.on('pong',()=>{ws.alive=true;ws.missedPongs=0;});
+        ws.on('message',()=>{ws.alive=true;ws.missedPongs=0;});
+        ws.on('error',()=>{});
+        mknetV2.attachStation(ws,authInfo);
+      });
+      return;
+    }
+    socket.destroy();
   });
   const heartbeat=setInterval(()=>{
     for(const ws of wss.clients){if(!ws.alive){ws.terminate();continue;}ws.alive=false;ws.ping();}
+    for(const ws of wssMknet.clients){
+      if(!ws.alive&&++ws.missedPongs>=3){ws.terminate();continue;}
+      ws.alive=false;ws.ping();
+    }
     broadcast({type:'stations',stations:service.list()});
   },5000);heartbeat.unref();
   const cleanup=setInterval(()=>{service.clean();void service.publicRegistry.refresh().catch(()=>{});},60000);cleanup.unref();
   const ready=service.publicRegistry.refresh().catch(()=>console.warn('Registry unavailable; using cached station metadata'));
-  return {app,server,db,service,engine:service.engine,ready,close:async()=>{
-    clearInterval(heartbeat);clearInterval(cleanup);for(const ws of wss.clients)ws.terminate();wss.close();
+  return {app,server,db,service,engine:service.engine,mknetV2,ready,close:async()=>{
+    clearInterval(heartbeat);clearInterval(cleanup);
+    for(const ws of wss.clients)ws.terminate();wss.close();
+    for(const ws of wssMknet.clients)ws.terminate();wssMknet.close();
     await new Promise(r=>server.close(r));await queue;await Promise.allSettled([...pending]);db.close();
   }};
 }

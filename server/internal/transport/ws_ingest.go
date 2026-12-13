@@ -169,13 +169,13 @@ func (s *HTTPServer) handleESPStream(w http.ResponseWriter, r *http.Request) {
 		ackEvery = 10
 	}
 
-	var rxBuf [proto.MKNetMaxFrameSize]byte
+	var rxBuf [4096]byte
 	var ackBuf [proto.MKNetHeaderSize]byte
 	var frame proto.MKNetFrame
 	var sinceAck uint32
 
 	for {
-		_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
+		_ = conn.SetReadDeadline(time.Now().Add(20 * time.Second))
 		op, payload, err := conn.ReadFrame(rxBuf[:])
 		if err != nil {
 			return
@@ -183,41 +183,53 @@ func (s *HTTPServer) handleESPStream(w http.ResponseWriter, r *http.Request) {
 		if op != ws.OpBinary {
 			continue
 		}
-		if err := proto.DecodeMKNet(payload, &frame); err != nil {
-			continue
-		}
 
-		switch frame.MsgType {
-		case proto.MsgSample:
-			s.Hub.Ingest(&frame, payload, "wss", 0, s.Hub.DefaultTTL())
-			sinceAck++
-			if sinceAck >= ackEvery || (frame.Flags&proto.FlagAckReq) != 0 {
-				n := proto.EncodeAck(ackBuf[:], proto.MsgAck, frame.StationID,
+		// Support both single 32-byte frames and coalesced multi-frame batches (e.g. 12 x 32 B = 384 B)
+		for off := 0; off+proto.MKNetHeaderSize <= len(payload); {
+			extraLen := int(payload[off+3])
+			frameLen := proto.MKNetHeaderSize + extraLen
+			if off+frameLen > len(payload) {
+				break
+			}
+			slice := payload[off : off+frameLen]
+			off += frameLen
+
+			if err := proto.DecodeMKNet(slice, &frame); err != nil {
+				break
+			}
+
+			switch frame.MsgType {
+			case proto.MsgSample:
+				s.Hub.Ingest(&frame, slice, "wss", 0, s.Hub.DefaultTTL())
+				sinceAck++
+				if sinceAck >= ackEvery || (frame.Flags&proto.FlagAckReq) != 0 {
+					n := proto.EncodeAck(ackBuf[:], proto.MsgAck, frame.StationID,
+						frame.SessionID, frame.SeqNo, frame.EspTsUs, time.Now().UTC().UnixMicro())
+					_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+					if err := conn.WriteBinary(ackBuf[:n]); err != nil {
+						return
+					}
+					sinceAck = 0
+
+					// Live push updated cluster directory if any server joined or left!
+					if curVer := s.Hub.TopologyVersion(); curVer != lastTopoVer {
+						lastTopoVer = curVer
+						if lf := s.Hub.ClusterIngestListFrameForStation(frame.StationID); lf != nil {
+							_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+							if err := conn.WriteBinary(lf); err != nil {
+								return
+							}
+						}
+					}
+				}
+
+			case proto.MsgTimeSyncReq:
+				n := proto.EncodeAck(ackBuf[:], proto.MsgTimeSyncResp, frame.StationID,
 					frame.SessionID, frame.SeqNo, frame.EspTsUs, time.Now().UTC().UnixMicro())
 				_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 				if err := conn.WriteBinary(ackBuf[:n]); err != nil {
 					return
 				}
-				sinceAck = 0
-
-				// Live push updated cluster directory if any server joined or left!
-				if curVer := s.Hub.TopologyVersion(); curVer != lastTopoVer {
-					lastTopoVer = curVer
-					if lf := s.Hub.ClusterIngestListFrameForStation(frame.StationID); lf != nil {
-						_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-						if err := conn.WriteBinary(lf); err != nil {
-							return
-						}
-					}
-				}
-			}
-
-		case proto.MsgTimeSyncReq:
-			n := proto.EncodeAck(ackBuf[:], proto.MsgTimeSyncResp, frame.StationID,
-				frame.SessionID, frame.SeqNo, frame.EspTsUs, time.Now().UTC().UnixMicro())
-			_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-			if err := conn.WriteBinary(ackBuf[:n]); err != nil {
-				return
 			}
 		}
 	}
