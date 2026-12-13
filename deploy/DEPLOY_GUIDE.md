@@ -1,6 +1,6 @@
 # MK-Net サーバー構築・運用ガイド（1 台スタート → N 台冗長対応）
 
-このディレクトリ（`protocol-v2/deploy/`）を使うと、以下の 3 層すべてが **最小 1 台のサーバー** で立ち上がります：
+このディレクトリ（`deploy/`）を使うと、以下の 3 層すべてが **最小 1 台のサーバー** で立ち上がります：
 
 1. **即時公開波形**（`mknet-ingest` Go サーバー）:
    - ESP32 受信: `wss://<ホスト>/v1/mknet`
@@ -32,7 +32,7 @@
 ## 2. 起動方法 A: Docker Compose（おすすめ・コマンド 1 発）
 
 ```bash
-cd protocol-v2/deploy
+cd deploy
 cp .env.example .env
 cp stations_metadata.example.json stations_metadata.json
 # .env を編集して HF_REPO_ID, HF_TOKEN, ZENODO_TOKEN, MKNET_PUBLIC_URL 等を設定
@@ -56,8 +56,7 @@ curl http://127.0.0.1:8080/v1/stations
 ## 3. 起動方法 B: Docker なし（素の Linux / Raspberry Pi + systemd）
 
 ```bash
-cd protocol-v2
-
+# リポジトリルートで実行
 # 1. Go サーバーをビルド
 make server
 
@@ -82,7 +81,7 @@ sudo systemctl enable --now mknet-ingest mknet-archiver
 ## 4. 手動で Zenodo 月次アップロードを試す場合
 
 ```bash
-cd protocol-v2/archiver
+cd archiver
 # まず dry-run で確認
 python3 zenodo_publisher.py --archive-dir ../deploy/data/archive --month 2026-12 --dry-run
 

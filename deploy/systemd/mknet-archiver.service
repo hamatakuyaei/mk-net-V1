@@ -1,0 +1,20 @@
+[Unit]
+Description=MK-Net RAM-Buffered Parquet Archiver (Hugging Face Hourly + Zenodo Monthly)
+After=network-online.target mknet-ingest.service
+Wants=mknet-ingest.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/mk-net-selfhost/archiver
+EnvironmentFile=/opt/mk-net-selfhost/deploy/.env
+Environment=MKNET_SUBSCRIBE_URL=ws://127.0.0.1:8080/v1/mknet?role=subscriber
+Environment=WORK_DIR=/dev/shm/mknet-archiver
+Environment=ARCHIVE_DIR=/opt/mk-net-selfhost/deploy/data/archive
+Environment=STATIONS_METADATA_PATH=/opt/mk-net-selfhost/deploy/stations_metadata.json
+ExecStart=/opt/mk-net-selfhost/archiver/.venv/bin/python /opt/mk-net-selfhost/archiver/mknet_archiver.py
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

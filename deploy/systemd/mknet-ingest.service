@@ -5,9 +5,9 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=/opt/mk-net-selfhost/protocol-v2
-EnvironmentFile=/opt/mk-net-selfhost/protocol-v2/deploy/.env
-ExecStart=/opt/mk-net-selfhost/protocol-v2/build/mknet-ingest \
+WorkingDirectory=/opt/mk-net-selfhost
+EnvironmentFile=/opt/mk-net-selfhost/deploy/.env
+ExecStart=/opt/mk-net-selfhost/build/mknet-ingest \
   --node ${MKNET_NODE_ID} \
   --http 127.0.0.1:8080 \
   --seeds ${MKNET_SEEDS} \
