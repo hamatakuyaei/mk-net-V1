@@ -30,6 +30,7 @@
 .
 ├── server/          # Go 1.24 製 N台冗長インジェストサーバー (mknet-ingest)
 ├── server-node/     # Node.js 20+ 製 外部依存ゼロ N台冗長サーバー (Go版と完全互換・混在クラスタ可)
+├── web/             # MK-Net v2 対応リアルタイム Web モニター（独立パッケージ: Vite + Cloudflare Workers 静的配信）
 ├── archiver/        # RAMバッファ型 Parquet アーカイバ (Hugging Face 毎時 + Zenodo 月次)
 ├── deploy/          # Docker Compose / systemd / .env.example / DEPLOY_GUIDE.md
 ├── include/         # C99 共通ヘッダ (mknet_proto.h, uldp.h, uldp_esp.h, uldp_accel_pkt.h)
