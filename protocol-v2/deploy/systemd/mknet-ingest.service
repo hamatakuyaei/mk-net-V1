@@ -1,0 +1,24 @@
+[Unit]
+Description=MK-Net Ultra-Low-Latency Strong-Motion Ingest Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/mk-net-selfhost/protocol-v2
+EnvironmentFile=/opt/mk-net-selfhost/protocol-v2/deploy/.env
+ExecStart=/opt/mk-net-selfhost/protocol-v2/build/mknet-ingest \
+  --node ${MKNET_NODE_ID} \
+  --http 127.0.0.1:8080 \
+  --seeds ${MKNET_SEEDS} \
+  --advertise-peer ${MKNET_PUBLIC_URL} \
+  --advertise-ingest ${MKNET_PUBLIC_URL} \
+  --peer-token ${MKNET_PEER_TOKEN} \
+  --max-peers ${MKNET_MAX_PEERS} \
+  --ttl ${MKNET_TTL}
+Restart=always
+RestartSec=2
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

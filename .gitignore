@@ -20,5 +20,11 @@ tmp/
 *.elf
 *.hex
 .env.*
+!.env.example
 !.env.*.example
 .dev.vars.*
+protocol-v2/build/
+protocol-v2/archiver/.venv/
+__pycache__/
+*.pyc
+protocol-v2/deploy/stations_metadata.json

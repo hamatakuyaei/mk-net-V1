@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,9 +27,10 @@ type HTTPServer struct {
 
 func (s *HTTPServer) Handler() http.Handler {
 	mux := http.NewServeMux()
-	// Health, metrics & cluster topology APIs
+	// Health, metrics, live public waveform & cluster topology APIs
 	mux.HandleFunc("/healthz", s.handleHealthz)
 	mux.HandleFunc("/v1/stations", s.handleStations)
+	mux.HandleFunc("/v1/waveform", s.handleWaveform)
 	mux.HandleFunc("/v1/cluster", s.handleCluster)
 	mux.HandleFunc("/v1/bootstrap", s.handleBootstrap)
 	mux.HandleFunc("/metrics", s.handleMetrics)
@@ -59,27 +61,76 @@ func (s *HTTPServer) handleUnifiedWS(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func setPublicReadHeaders(w http.ResponseWriter, contentType string) {
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+}
+
 func (s *HTTPServer) handleHealthz(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
+	setPublicReadHeaders(w, "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = fmt.Fprintf(w, `{"status":"ok","node":%q,"peers":%d}`,
 		s.Hub.NodeID(), s.Hub.PeerCount())
 }
 
 func (s *HTTPServer) handleStations(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
+	setPublicReadHeaders(w, "application/json")
 	_ = json.NewEncoder(w).Encode(s.Hub.Snapshots())
 }
 
+// handleWaveform serves up to 60 seconds of live in-memory 100 Hz waveform data
+// for instant public display before hourly Hugging Face uploads.
+// Query params: ?station=0x4D4B0001 (or decimal) &seconds=60 (1..60)
+func (s *HTTPServer) handleWaveform(w http.ResponseWriter, r *http.Request) {
+	setPublicReadHeaders(w, "application/json")
+	stParam := strings.TrimSpace(r.URL.Query().Get("station"))
+	if stParam == "" {
+		http.Error(w, `{"error":"station query parameter required"}`, http.StatusBadRequest)
+		return
+	}
+	id64, err := strconv.ParseUint(stParam, 0, 32)
+	if err != nil {
+		http.Error(w, `{"error":"invalid station id"}`, http.StatusBadRequest)
+		return
+	}
+
+	seconds := 60
+	if secStr := strings.TrimSpace(r.URL.Query().Get("seconds")); secStr != "" {
+		if v, err := strconv.Atoi(secStr); err == nil && v >= 1 && v <= 60 {
+			seconds = v
+		}
+	}
+
+	samples, ok := s.Hub.RecentWaveform(uint32(id64), seconds*100)
+	if !ok {
+		http.Error(w, `{"error":"station not found"}`, http.StatusNotFound)
+		return
+	}
+
+	type waveformResp struct {
+		StationID   uint32             `json:"station_id"`
+		Unit        string             `json:"unit"`
+		SampleCount int                `json:"sample_count"`
+		Samples     []hub.SampleRecord `json:"samples"`
+	}
+	_ = json.NewEncoder(w).Encode(waveformResp{
+		StationID:   uint32(id64),
+		Unit:        "micro_g",
+		SampleCount: len(samples),
+		Samples:     samples,
+	})
+}
+
 func (s *HTTPServer) handleCluster(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
+	setPublicReadHeaders(w, "application/json")
 	_ = json.NewEncoder(w).Encode(s.Hub.ClusterNodes())
 }
 
 // handleBootstrap returns newline-separated healthy ingest URLs (plain text) for
 // lightweight HTTPS bootstrap or curl diagnostics.
 func (s *HTTPServer) handleBootstrap(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	setPublicReadHeaders(w, "text/plain; charset=utf-8")
 	urls := s.Hub.HealthyIngestURLs(0)
 	_, _ = fmt.Fprintln(w, strings.Join(urls, "\n"))
 }

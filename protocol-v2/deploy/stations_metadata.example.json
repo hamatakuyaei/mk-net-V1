@@ -1,0 +1,18 @@
+{
+  "network": "MK-Net",
+  "description": "Citizen-operated strong-motion seismograph network (100 Hz 3-axis acceleration)",
+  "unit": "micro_g (1,000,000 ug = 1 G = 980.665 Gal)",
+  "stations": [
+    {
+      "station_id": "0x4D4B0001",
+      "station_id_dec": 1296760833,
+      "name": "MK-01",
+      "region": "Tokyo, Japan",
+      "latitude": 35.68,
+      "longitude": 139.76,
+      "sensor_model": "LSM6DSV16X",
+      "sample_rate_hz": 100,
+      "install_env": "Indoor 1F rigid floor"
+    }
+  ]
+}
