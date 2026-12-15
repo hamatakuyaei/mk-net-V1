@@ -145,10 +145,10 @@ export class Hub {
     if (pruned) this._topoVersion++;
   }
 
-  ingest(frame, rawBuf, transport, sourcePeerID = 0, ttl = this.cfg.defaultTTL) {
+  ingest(frame, rawBuf, transport, sourcePeerID = 0, ttl = this.cfg.defaultTTL, overrideNowUs = 0) {
     if (!frame || frame.msgType !== MSG_SAMPLE) return false;
 
-    const nowUs = Date.now() * 1000;
+    const nowUs = overrideNowUs > 0 ? overrideNowUs : Date.now() * 1000;
     let st = this.stations.get(frame.stationID);
     if (!st) {
       st = new StationState(frame.stationID);

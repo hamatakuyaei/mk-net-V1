@@ -182,15 +182,28 @@ export function createMKNetServer(hub, opts = {}) {
     const initList = hub.clusterIngestListFrame(0);
     if (initList) conn.sendBinary(initList);
 
+    // Keep Cloudflare Tunnel & NAT idle timers alive on long-lived station streams
+    const stPingTimer = setInterval(() => {
+      if (!conn.closed) conn.ping();
+    }, 15_000);
+    stPingTimer.unref();
+    conn.once('close', () => clearInterval(stPingTimer));
+
     let sinceAck = 0;
     conn.on('message', (payload, opcode) => {
       if (opcode !== OP_BINARY) return;
       const items = decodeMKNetFrames(payload);
       if (items.length === 0) return;
 
-      for (const { raw, frame } of items) {
+      const batchNowUs = Date.now() * 1000;
+      const sampleCount = items.length;
+      const stepUs = 8333; // ~120 Hz nominal spacing within a coalesced batch
+
+      for (let i = 0; i < items.length; i++) {
+        const { raw, frame } = items[i];
         if (frame.msgType === MSG_SAMPLE) {
-          hub.ingest(frame, raw, 'wss', 0, hub.defaultTTL);
+          const sampleUtcUs = batchNowUs - (sampleCount - 1 - i) * stepUs;
+          hub.ingest(frame, raw, 'wss', 0, hub.defaultTTL, sampleUtcUs);
           sinceAck++;
           if (sinceAck >= ackEveryN || (frame.flags & FLAG_ACK_REQ) !== 0) {
             const ackBuf = encodeAck(

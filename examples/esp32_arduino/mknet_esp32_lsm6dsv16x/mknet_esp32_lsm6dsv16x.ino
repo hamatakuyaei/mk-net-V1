@@ -22,8 +22,8 @@
 #define MK_STATION_NUMERIC_ID 0x4D4B0001u
 #endif
 
-constexpr int MK_SDA=32,MK_SCL=33,RATE=120,SAMPLE_QUEUE_DEPTH=256;
-constexpr uint32_t REPLAY_SLOTS=64u,REPLAY_MASK=REPLAY_SLOTS-1u;
+constexpr int MK_SDA=32,MK_SCL=33,RATE=120,SAMPLE_QUEUE_DEPTH=1200;
+constexpr uint32_t REPLAY_SLOTS=128u,REPLAY_MASK=REPLAY_SLOTS-1u;
 constexpr int MAX_ENDPOINTS=6;
 
 // LSM6DSV16X register map (ST DS13439 / AN5763)
@@ -260,7 +260,7 @@ static void connectCurrentEndpoint(){
     g_ws.begin(host.c_str(),port,path.c_str(),"");
   }
   g_ws.setReconnectInterval(2000);
-  g_ws.enableHeartbeat(20000,10000,3);
+  g_ws.enableHeartbeat(25000,10000,3);
   g_discSinceMs=millis();
 }
 
@@ -354,7 +354,8 @@ void uploadTask(void*){
     g_ws.loop();
 
     if(!g_wsConnected){
-      if(millis()-g_discSinceMs>8000u){
+      const uint32_t rotateMs=(g_endpointCount>1)?10000u:30000u;
+      if(millis()-g_discSinceMs>rotateMs){
         g_epIdx=(g_epIdx+1)%g_endpointCount;
         connectCurrentEndpoint();
       }
@@ -392,8 +393,9 @@ void uploadTask(void*){
       }
     }
 
-    // Drain sensor samples and transmit as 100ms (12-sample = 384 B) coalesced WSS binary frames
-    if(uxQueueMessagesWaiting(sampleQueue)>=12){
+    // Only dequeue & transmit while connected so up to 10s of samples survive brief reconnects with zero loss!
+    int burstsSent=0;
+    while(g_wsConnected&&burstsSent<4&&uxQueueMessagesWaiting(sampleQueue)>=12){
       size_t chunkLen=0;
       uint32_t count=0;
       SampleItem item;
@@ -420,9 +422,11 @@ void uploadTask(void*){
           count++;
         }
       }
-      if(g_wsConnected&&chunkLen>0){
+      if(chunkLen>0){
         if(g_ws.sendBIN(txCoalesce,chunkLen))g_sentCount+=count;
+        g_ws.loop();
       }
+      burstsSent++;
     }
 
     if(millis()-lastLog>10000){

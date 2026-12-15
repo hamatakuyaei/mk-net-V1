@@ -163,18 +163,41 @@ export function normalizeV2Stations(snapshots, metadataMap = new Map(), tracker 
 }
 
 /**
- * Convert MK-Net v2 GET /v1/waveform response into [{ t: epochMs, p: [xGal, yGal, zGal] }].
+ * Convert MK-Net v2 GET /v1/waveform response into [{ seq, t: epochMs, p: [xGal, yGal, zGal] }].
+ * Reconstructs monotonic sub-batch timestamps when multiple samples share the same ServerUTCUs.
  */
-export function normalizeV2Waveform(wfJson) {
+export function normalizeV2Waveform(wfJson, sampleRate = 120) {
   const samples = Array.isArray(wfJson?.samples) ? wfJson.samples : [];
-  return samples.map((s) => ({
-    t: Math.round((s.ServerUTCUs || 0) / 1000),
-    p: [
-      (s.AccelXUg || 0) * UG_TO_GAL,
-      (s.AccelYUg || 0) * UG_TO_GAL,
-      (s.AccelZUg || 0) * UG_TO_GAL,
-    ],
-  }));
+  const dtMs = 1000 / (sampleRate > 0 ? sampleRate : 120);
+  const out = [];
+  let prevSeq = null;
+  let prevT = 0;
+
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    const seq = typeof s.SeqNo === 'number' ? s.SeqNo >>> 0 : null;
+    const rawT = (s.ServerUTCUs || 0) / 1000;
+    let t = rawT;
+    if (prevSeq !== null && seq !== null && ((seq - prevSeq) >>> 0) === 1) {
+      const expected = prevT + dtMs;
+      // Keep strict uniform spacing within continuous sequence spans unless clock jumped > 500 ms
+      t = Math.abs(rawT - expected) <= 500 ? expected : rawT;
+    } else if (i > 0 && t <= prevT) {
+      t = prevT + dtMs;
+    }
+    prevSeq = seq;
+    prevT = t;
+    out.push({
+      seq,
+      t,
+      p: [
+        (s.AccelXUg || 0) * UG_TO_GAL,
+        (s.AccelYUg || 0) * UG_TO_GAL,
+        (s.AccelZUg || 0) * UG_TO_GAL,
+      ],
+    });
+  }
+  return out;
 }
 
 /**

@@ -87,30 +87,35 @@ function scheduleDraw(){
 async function loadWave(){
   if(!selected)return;const id=selected;
   const st=stations.find(s=>s.id===id);
+  const rate=st?.sampleRate||120;
   try{
     const r=await fetch(apiUrl(`/v1/waveform?station=${encodeURIComponent(id)}&seconds=60`));
     if(!r.ok)return;
     const data=await r.json();if(id!==selected)return;
-    const history=normalizeV2Waveform(data);
-    tracker.seedFromWaveform(id,history,st?.sampleRate||120,st?.sensor?.rangeG||2);
-    const merged=new Map([...history,...points].map(p=>[p.t,p]));
+    const history=normalizeV2Waveform(data,rate);
+    tracker.seedFromWaveform(id,history,rate,st?.sensor?.rangeG||2);
+    const merged=new Map();
+    for(const pt of history)merged.set(pt.seq!=null?`s:${pt.seq}`:`t:${pt.t}`,pt);
+    for(const pt of points)merged.set(pt.seq!=null?`s:${pt.seq}`:`t:${pt.t}`,pt);
     points=[...merged.values()].sort((a,b)=>a.t-b.t);
     trimWave();drawWave();renderStatus();
   }catch{/* Live data continues when available. */}
 }
 function trimWave(){points=points.filter(p=>p.t>Date.now()-30000).slice(-7200);}
-let lastStationRefresh=0;
+let lastStationRefresh=0,lastLiveSession=null,lastLiveSeq=null,lastLiveT=0;
 function connect(){
   socket=new WebSocket(websocketUrl);
   socket.binaryType='arraybuffer';
-  socket.onopen=()=>{$('connection').textContent='ライブ接続 (MK-Net v2)';$('connection-dot').style.background='#197a4b';void loadStations();};
+  socket.onopen=()=>{$('connection').textContent='ライブ接続 (MK-Net v2)';$('connection-dot').style.background='#197a4b';void loadStations().then(()=>loadWave());};
   socket.onmessage=e=>{
     if(!(e.data instanceof ArrayBuffer))return;
     const frame=decodeMknetBinaryFrame(e.data);
     if(!frame||frame.msgType!==MSG_SAMPLE)return;
     const now=Date.now();
     const s=stations.find(x=>x.id===frame.stationHex);
-    tracker.pushSample(frame.stationHex,frame.accelGal,now,s?.sampleRate||120,s?.sensor?.rangeG||2);
+    const rate=s?.sampleRate||120;
+    const dtMs=1000/rate;
+    tracker.pushSample(frame.stationHex,frame.accelGal,now,rate,s?.sensor?.rangeG||2);
     if(s){
       const summary=tracker.summary(frame.stationHex,now);
       if(summary)s.status={...s.status,...summary,online:true};
@@ -119,7 +124,15 @@ function connect(){
       void loadStations();
     }
     if(frame.stationHex===selected){
-      points.push({t:now,p:frame.accelGal});
+      let t=now;
+      if(lastLiveSession===frame.sessionId&&lastLiveSeq!==null&&((frame.seqNo-lastLiveSeq)>>>0)===1){
+        const expected=lastLiveT+dtMs;
+        t=Math.abs(now-expected)<=500?expected:now;
+      }
+      lastLiveSession=frame.sessionId;
+      lastLiveSeq=frame.seqNo;
+      lastLiveT=t;
+      points.push({seq:frame.seqNo,t,p:frame.accelGal});
       lastWaveAt=now;
       scheduleDraw();
     }
@@ -149,7 +162,7 @@ function drawWave(){
   ctx.fillStyle='#666666';ctx.font='14px sans-serif';ctx.fillText('−30秒',0,h-2);ctx.textAlign='right';ctx.fillText('現在',w,h-2);ctx.textAlign='left';
   if(!points.length){ctx.fillStyle='#666666';ctx.font='16px sans-serif';ctx.fillText('波形データ待機中',w/2-64,plotHeight/2);return;}
   const now=Date.now(),means=[0,1,2].map(a=>points.reduce((s,p)=>s+p.p[a],0)/points.length);const max=Math.max(.1,...points.flatMap(p=>p.p.map((v,a)=>Math.abs(v-means[a]))));
-  ['#0017c1','#197a4b','#6f23d0'].forEach((c,a)=>{ctx.strokeStyle=c;ctx.lineWidth=1.5;ctx.setLineDash([[],[6,3],[2,3]][a]);ctx.beginPath();let prev=null;for(const point of points){const x=(point.t-(now-30000))/30000*w,y=(a+.5)*plotHeight/3-(point.p[a]-means[a])/max*(plotHeight/3*.4);if(!prev||point.t-prev.t>100)ctx.moveTo(x,y);else ctx.lineTo(x,y);prev=point;}ctx.stroke();});ctx.setLineDash([]);
+  ['#0017c1','#197a4b','#6f23d0'].forEach((c,a)=>{ctx.strokeStyle=c;ctx.lineWidth=1.5;ctx.setLineDash([[],[6,3],[2,3]][a]);ctx.beginPath();let prev=null;for(const point of points){const x=(point.t-(now-30000))/30000*w,y=(a+.5)*plotHeight/3-(point.p[a]-means[a])/max*(plotHeight/3*.4);if(!prev||point.t-prev.t>350)ctx.moveTo(x,y);else ctx.lineTo(x,y);prev=point;}ctx.stroke();});ctx.setLineDash([]);
   $('wave-note').textContent=`単位 gal · 各軸の平均値を除去 · ±${max.toFixed(2)} gal`;
 }
 new ResizeObserver(drawWave).observe($('waveform'));setInterval(()=>{trimWave();drawWave();},1000);
