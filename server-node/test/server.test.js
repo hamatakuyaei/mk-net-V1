@@ -113,6 +113,25 @@ test('O(1) 64-bit deduplication & session reboot reset', () => {
   const st = h.stats();
   assert.equal(st.accepted, 5);
   assert.equal(st.duped, 2);
+
+  // Burst arrival of 60 samples in 1ms must keep strictly monotonic ServerUTCUs (0 backwards/zero dt)
+  const h2 = new Hub({ nodeID: 'burst-clock-test' });
+  for (let i = 1; i <= 60; i++) {
+    const raw = encodeMKNet({
+      msgType: MSG_SAMPLE,
+      stationID: 0x4d4b0099,
+      sessionID: 9,
+      seqNo: i,
+      espTsUs: 1_000_000 + i * 8333,
+      accelZUg: 1000000,
+    });
+    h2.ingest(decodeMKNet(raw), raw, 'wss', 0, 4);
+  }
+  const wf = h2.recentWaveform(0x4d4b0099, 60);
+  assert.equal(wf.length, 60);
+  for (let i = 1; i < wf.length; i++) {
+    assert.ok(wf[i].ServerUTCUs > wf[i - 1].ServerUTCUs, `sample ${i} timestamp went backwards or equal`);
+  }
 });
 
 test('3-node Node.js Method-B gossip mesh, live push, /v1/waveform, and seed outage failover', async () => {

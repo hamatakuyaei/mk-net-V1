@@ -195,15 +195,10 @@ export function createMKNetServer(hub, opts = {}) {
       const items = decodeMKNetFrames(payload);
       if (items.length === 0) return;
 
-      const batchNowUs = Date.now() * 1000;
-      const sampleCount = items.length;
-      const stepUs = 8333; // ~120 Hz nominal spacing within a coalesced batch
-
       for (let i = 0; i < items.length; i++) {
         const { raw, frame } = items[i];
         if (frame.msgType === MSG_SAMPLE) {
-          const sampleUtcUs = batchNowUs - (sampleCount - 1 - i) * stepUs;
-          hub.ingest(frame, raw, 'wss', 0, hub.defaultTTL, sampleUtcUs);
+          hub.ingest(frame, raw, 'wss', 0, hub.defaultTTL);
           sinceAck++;
           if (sinceAck >= ackEveryN || (frame.flags & FLAG_ACK_REQ) !== 0) {
             const ackBuf = encodeAck(

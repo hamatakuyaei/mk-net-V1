@@ -171,24 +171,30 @@ export function normalizeV2Waveform(wfJson, sampleRate = 120) {
   const dtMs = 1000 / (sampleRate > 0 ? sampleRate : 120);
   const out = [];
   let prevSeq = null;
+  let prevEsp = null;
   let prevT = 0;
 
   for (let i = 0; i < samples.length; i++) {
     const s = samples[i];
     const seq = typeof s.SeqNo === 'number' ? s.SeqNo >>> 0 : null;
+    const esp = typeof s.EspTsUs === 'number' ? s.EspTsUs >>> 0 : null;
     const rawT = (s.ServerUTCUs || 0) / 1000;
     let t = rawT;
     if (prevSeq !== null && seq !== null && ((seq - prevSeq) >>> 0) === 1) {
-      const expected = prevT + dtMs;
-      // Keep strict uniform spacing within continuous sequence spans unless clock jumped > 500 ms
-      t = Math.abs(rawT - expected) <= 500 ? expected : rawT;
+      const step =
+        prevEsp !== null && esp !== null && ((esp - prevEsp) >>> 0) > 0 && ((esp - prevEsp) >>> 0) < 1_000_000
+          ? ((esp - prevEsp) >>> 0) / 1000
+          : dtMs;
+      t = prevT + step;
     } else if (i > 0 && t <= prevT) {
       t = prevT + dtMs;
     }
     prevSeq = seq;
+    prevEsp = esp;
     prevT = t;
     out.push({
       seq,
+      esp,
       t,
       p: [
         (s.AccelXUg || 0) * UG_TO_GAL,

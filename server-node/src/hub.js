@@ -40,6 +40,9 @@ class StationState {
     this.accepted = 0;
     this.duplicates = 0;
     this.lastSeenUs = 0;
+    this.lastEspTsUs = 0;
+    this.hasClock = false;
+    this.lastSampleUtcUs = 0;
     this.lastPGAGal = 0;
     this.ringIdx = 0;
     this.ringCount = 0;
@@ -145,20 +148,47 @@ export class Hub {
     if (pruned) this._topoVersion++;
   }
 
-  ingest(frame, rawBuf, transport, sourcePeerID = 0, ttl = this.cfg.defaultTTL, overrideNowUs = 0) {
+  ingest(frame, rawBuf, transport, sourcePeerID = 0, ttl = this.cfg.defaultTTL) {
     if (!frame || frame.msgType !== MSG_SAMPLE) return false;
 
-    const nowUs = overrideNowUs > 0 ? overrideNowUs : Date.now() * 1000;
+    const nowUs = Date.now() * 1000;
     let st = this.stations.get(frame.stationID);
     if (!st) {
       st = new StationState(frame.stationID);
       this.stations.set(frame.stationID, st);
     }
 
+    const sessionChanged = st.hasSeq && st.sessionID !== frame.sessionID;
     if (!st.checkAndMarkDedup(frame.sessionID, frame.seqNo)) {
       st.duplicates++;
       this.totalDuped++;
       return false;
+    }
+
+    // Reconstruct strictly monotonic sample UTC timestamp using ESP32 hardware esp_ts_us
+    // so TCP/Tunnel burst arrivals NEVER cause backwards timestamps or artificial gaps.
+    let sampleUtcUs = nowUs - 100_000;
+    if (!st.hasClock || sessionChanged) {
+      st.hasClock = true;
+      st.lastEspTsUs = frame.espTsUs >>> 0;
+      st.lastSampleUtcUs = sampleUtcUs;
+    } else {
+      const dEspUs = ((frame.espTsUs >>> 0) - (st.lastEspTsUs >>> 0)) >>> 0;
+      if (dEspUs > 0 && dEspUs < 15_000_000) {
+        let stepUs = dEspUs;
+        if (st.lastSampleUtcUs + stepUs > nowUs) {
+          // Gently trim up to 500 us per sample if slightly ahead of wall clock (never backwards/zero)
+          stepUs = Math.max(1000, dEspUs - 500);
+        }
+        sampleUtcUs = st.lastSampleUtcUs + stepUs;
+        if (nowUs - sampleUtcUs > 15_000_000) {
+          sampleUtcUs = nowUs - 100_000;
+        }
+      } else {
+        sampleUtcUs = Math.max(st.lastSampleUtcUs + 1000, nowUs - 100_000);
+      }
+      st.lastEspTsUs = frame.espTsUs >>> 0;
+      st.lastSampleUtcUs = sampleUtcUs;
     }
 
     const gx = frame.accelXUg * 9.80665e-4;
@@ -171,7 +201,7 @@ export class Hub {
     st.lastSeenUs = nowUs;
     st.lastPGAGal = pgaGal;
     st.ring[st.ringIdx] = {
-      ServerUTCUs: nowUs,
+      ServerUTCUs: sampleUtcUs,
       SeqNo: frame.seqNo,
       EspTsUs: frame.espTsUs,
       AccelXUg: frame.accelXUg,
