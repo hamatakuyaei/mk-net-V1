@@ -75,7 +75,7 @@ export function createMKNetServer(hub, opts = {}) {
       let seconds = Number.parseInt(u.searchParams.get('seconds') || '60', 10);
       if (!Number.isFinite(seconds) || seconds < 1 || seconds > 60) seconds = 60;
 
-      const samples = hub.recentWaveform(parsed >>> 0, seconds * 100);
+      const samples = hub.recentWaveform(parsed >>> 0, seconds * 120);
       if (!samples) {
         res.writeHead(404);
         res.end('{"error":"station not found"}');
@@ -168,7 +168,8 @@ export function createMKNetServer(hub, opts = {}) {
     }
 
     if (role === 'subscriber' || role === 'sub') {
-      hub.addSubscriber(conn);
+      const coalesce = u.searchParams.get('coalesce') === '1' || u.searchParams.get('coalesce') === 'true';
+      hub.addSubscriber(conn, { coalesce });
       const pingTimer = setInterval(() => {
         if (!conn.closed) conn.ping();
       }, 15_000);
@@ -195,10 +196,22 @@ export function createMKNetServer(hub, opts = {}) {
       const items = decodeMKNetFrames(payload);
       if (items.length === 0) return;
 
+      const lastEspByStation = new Map();
+      for (let i = 0; i < items.length; i++) {
+        const f = items[i].frame;
+        if (f.msgType === MSG_SAMPLE) {
+          lastEspByStation.set(f.stationID, f.espTsUs >>> 0);
+        }
+      }
+
+      const acceptedRaws = [];
       for (let i = 0; i < items.length; i++) {
         const { raw, frame } = items[i];
         if (frame.msgType === MSG_SAMPLE) {
-          hub.ingest(frame, raw, 'wss', 0, hub.defaultTTL);
+          const batchLastEspUs = lastEspByStation.get(frame.stationID);
+          if (hub.ingest(frame, raw, 'wss', 0, hub.defaultTTL, { skipCoalescedSubs: true, batchLastEspUs })) {
+            acceptedRaws.push(raw);
+          }
           sinceAck++;
           if (sinceAck >= ackEveryN || (frame.flags & FLAG_ACK_REQ) !== 0) {
             const ackBuf = encodeAck(
@@ -229,6 +242,9 @@ export function createMKNetServer(hub, opts = {}) {
           );
           conn.sendBinary(respBuf);
         }
+      }
+      if (acceptedRaws.length > 0) {
+        hub.fanoutCoalescedChunk(acceptedRaws);
       }
     });
   });

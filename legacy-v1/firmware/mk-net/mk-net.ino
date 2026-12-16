@@ -205,6 +205,7 @@ static uint16_t   g_sessionId=1;
 static volatile bool g_wsConnected=false;
 static volatile bool g_needReplay=false;
 static uint32_t   g_discSinceMs=0;
+static volatile uint32_t g_lastAckMs=0;
 
 static void parseEndpoints(const String &blob,bool persist){
   String tmp[MAX_ENDPOINTS];
@@ -260,7 +261,8 @@ static void connectCurrentEndpoint(){
     g_ws.begin(host.c_str(),port,path.c_str(),"");
   }
   g_ws.setReconnectInterval(2000);
-  g_ws.enableHeartbeat(25000,10000,3);
+  // App-level MKNET_MSG_ACK (every 100 ms) + server-side 15s ping already keep the link alive;
+  // avoid Links2004 enableHeartbeat() false-timeout disconnects under bursty TLS writes.
   g_discSinceMs=millis();
 }
 
@@ -269,6 +271,7 @@ static void onWsEvent(WStype_t type,uint8_t *payload,size_t length){
     case WStype_CONNECTED:
       g_wsConnected=true;
       g_needReplay=true;
+      g_lastAckMs=millis();
       profileMismatch=false;
       Serial.printf("[MK-Net v2] Connected (RSSI %d dBm, acked_seq=%u)\n",WiFi.RSSI(),(unsigned)g_ackedSeqNo);
       break;
@@ -290,6 +293,7 @@ static void onWsEvent(WStype_t type,uint8_t *payload,size_t length){
           mknet_shindo_t shindo;
           bool hasShindo=false;
           if(mknet_decode_ack_with_shindo(payload,length,&ack,&shindo,&hasShindo)){
+            g_lastAckMs=millis();
             if((int32_t)(ack.acked_seq_no-g_ackedSeqNo)>0)g_ackedSeqNo=ack.acked_seq_no;
             if(ack.server_utc_us>1700000000000000LL){
               timeval nowTv;gettimeofday(&nowTv,nullptr);
@@ -361,12 +365,18 @@ void uploadTask(void*){
       }
     }else{
       g_discSinceMs=millis();
+      // App-level ACK watchdog: recover cleanly only if server stops ACKing for 20s
+      if(g_seqNo>g_ackedSeqNo&&uint32_t(millis()-g_lastAckMs)>20000u){
+        Serial.println("[MK-Net v2] ACK watchdog timeout (20s); reconnecting cleanly");
+        g_wsConnected=false;
+        connectCurrentEndpoint();
+      }
     }
 
-    // Coalesce up to 12 frames (384 B = 100 ms @ 120 Hz) per WSS binary write to avoid TLS saturation
-    static uint8_t txCoalesce[12*MKNET_HDR_SIZE];
+    // Coalesce 12 frames (384 B = 100 ms) normally, or up to 24 frames (768 B) during catch-up
+    static uint8_t txCoalesce[24*MKNET_HDR_SIZE];
 
-    // Replay unacked frames right after reconnect/failover (in 12-frame chunks)
+    // Replay unacked frames right after reconnect/failover (in 24-frame chunks)
     if(g_wsConnected&&g_needReplay){
       g_needReplay=false;
       if(g_seqNo>g_ackedSeqNo){
@@ -393,17 +403,18 @@ void uploadTask(void*){
       }
     }
 
-    // Only dequeue & transmit while connected so up to 10s of samples survive brief reconnects with zero loss!
-    int burstsSent=0;
-    while(g_wsConnected&&burstsSent<4&&uxQueueMessagesWaiting(sampleQueue)>=12){
+    // Only dequeue & transmit while connected; send 1 chunk per loop so g_ws.loop() always reads ACKs
+    const UBaseType_t qWaiting=uxQueueMessagesWaiting(sampleQueue);
+    if(g_wsConnected&&qWaiting>=12){
+      const uint32_t targetBatch=(qWaiting>=36)?24u:12u;
       size_t chunkLen=0;
       uint32_t count=0;
       SampleItem item;
-      while(count<12&&xQueueReceive(sampleQueue,&item,0)==pdTRUE){
+      while(count<targetBatch&&xQueueReceive(sampleQueue,&item,0)==pdTRUE){
         mknet_frame_t f;
         memset(&f,0,sizeof(f));
         f.msg_type=MKNET_MSG_SAMPLE;
-        f.flags=(count==11)?MKNET_FLAG_ACK_REQ:MKNET_FLAG_NONE;
+        f.flags=(count+1u==targetBatch)?MKNET_FLAG_ACK_REQ:MKNET_FLAG_NONE;
         f.station_id=MK_STATION_NUMERIC_ID;
         f.session_id=g_sessionId;
         f.status_flags=item.statusFlags;
@@ -426,7 +437,6 @@ void uploadTask(void*){
         if(g_ws.sendBIN(txCoalesce,chunkLen))g_sentCount+=count;
         g_ws.loop();
       }
-      burstsSent++;
     }
 
     if(millis()-lastLog>10000){

@@ -14,7 +14,7 @@
        │  WSS Binary (/v1/mknet) via Cloudflare Tunnel (ポート開放不要)
        ▼
 [mknet-ingest クラスタ (Go 1.24・外部依存ゼロ・182 ns/sample)]
-  ├── ① 即時公開波形: GET /v1/waveform (直近60秒) / GET /v1/stations / WS ?role=subscriber
+  ├── ① 即時公開波形: GET /v1/waveform (直近60秒 / 7,200 samples @ 120Hz) / GET /v1/stations / WS ?role=subscriber(&coalesce=1)
   ├── 冗長同期 (方法B): Gossip自動発見 + フルデュプレックスメッシュ + O(1) 64-bit 重複排除
   │                     + 接続中 ESP32 への動的ノード配信 (MKNET_MSG_CLUSTER_LIST / NVS永続化)
   └── [mknet-archiver (RAMバッファ型・SSD/SD寿命保護)]

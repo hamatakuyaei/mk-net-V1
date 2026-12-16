@@ -20,8 +20,8 @@ import {
 } from './proto.js';
 import { OP_BINARY, dialWebSocket } from './ws.js';
 
-export const RING_BUFFER_SAMPLES = 6000; // 60 seconds @ 100 Hz
-const PGA_WINDOW_SAMPLES = 1000;         // 10 seconds @ 100 Hz
+export const RING_BUFFER_SAMPLES = 7200; // 60 seconds @ 120 Hz (72s @ 100 Hz)
+const PGA_WINDOW_SAMPLES = 1200;         // 10 seconds @ 120 Hz
 const DEDUP_WINDOW_SIZE = 64;
 const NODE_STALE_MS = 20_000;
 
@@ -41,6 +41,8 @@ class StationState {
     this.duplicates = 0;
     this.lastSeenUs = 0;
     this.lastEspTsUs = 0;
+    this.unwrappedEspUs = 0;
+    this.clockOffsetUs = 0;
     this.hasClock = false;
     this.lastSampleUtcUs = 0;
     this.lastPGAGal = 0;
@@ -148,7 +150,7 @@ export class Hub {
     if (pruned) this._topoVersion++;
   }
 
-  ingest(frame, rawBuf, transport, sourcePeerID = 0, ttl = this.cfg.defaultTTL) {
+  ingest(frame, rawBuf, transport, sourcePeerID = 0, ttl = this.cfg.defaultTTL, opts = null) {
     if (!frame || frame.msgType !== MSG_SAMPLE) return false;
 
     const nowUs = Date.now() * 1000;
@@ -165,29 +167,50 @@ export class Hub {
       return false;
     }
 
-    // Reconstruct strictly monotonic sample UTC timestamp using ESP32 hardware esp_ts_us
-    // so TCP/Tunnel burst arrivals NEVER cause backwards timestamps or artificial gaps.
-    let sampleUtcUs = nowUs - 100_000;
+    // Batch-aware causal minimum-delay PLL clock anchor based on ESP32 hardware esp_ts_us:
+    //   - Uses effectiveNowUs = nowUs - batchRemainUs so all frames in a coalesced chunk
+    //     share the exact same arrival reference (the newest frame in the chunk).
+    //   - Strictly monotonic (never backwards or duplicate timestamps)
+    //   - Never drifts into the future even across 500+ sample catch-up bursts (+1 us tie-breaker).
+    const espU32 = frame.espTsUs >>> 0;
+    let batchRemainUs = 0;
+    if (opts && opts.batchLastEspUs != null) {
+      const rem = ((opts.batchLastEspUs >>> 0) - espU32) >>> 0;
+      if (rem < 60_000_000) batchRemainUs = rem;
+    }
+    const effectiveNowUs = nowUs - batchRemainUs;
+    let sampleUtcUs;
     if (!st.hasClock || sessionChanged) {
       st.hasClock = true;
-      st.lastEspTsUs = frame.espTsUs >>> 0;
+      st.lastEspTsUs = espU32;
+      st.unwrappedEspUs = espU32;
+      st.clockOffsetUs = effectiveNowUs - st.unwrappedEspUs;
+      sampleUtcUs = effectiveNowUs;
       st.lastSampleUtcUs = sampleUtcUs;
     } else {
-      const dEspUs = ((frame.espTsUs >>> 0) - (st.lastEspTsUs >>> 0)) >>> 0;
-      if (dEspUs > 0 && dEspUs < 15_000_000) {
-        let stepUs = dEspUs;
-        if (st.lastSampleUtcUs + stepUs > nowUs) {
-          // Gently trim up to 500 us per sample if slightly ahead of wall clock (never backwards/zero)
-          stepUs = Math.max(1000, dEspUs - 500);
+      const dEspUs = (espU32 - st.lastEspTsUs) >>> 0;
+      if (dEspUs > 0 && dEspUs < 300_000_000) {
+        st.unwrappedEspUs += dEspUs;
+        st.lastEspTsUs = espU32;
+        const observedOffset = effectiveNowUs - st.unwrappedEspUs;
+        if (observedOffset < st.clockOffsetUs) {
+          // Lower-latency packet arrived -> tighten offset immediately (prevents future drift)
+          st.clockOffsetUs = observedOffset;
+        } else if (observedOffset - st.clockOffsetUs > 30_000_000) {
+          // Extreme >30s wall clock jump -> re-anchor
+          st.clockOffsetUs = observedOffset;
+        } else {
+          // Gentle crystal drift tracking (+2 us/sample max)
+          st.clockOffsetUs += Math.min(2, observedOffset - st.clockOffsetUs);
         }
-        sampleUtcUs = st.lastSampleUtcUs + stepUs;
-        if (nowUs - sampleUtcUs > 15_000_000) {
-          sampleUtcUs = nowUs - 100_000;
-        }
+        const candidate = st.unwrappedEspUs + st.clockOffsetUs;
+        sampleUtcUs = candidate > st.lastSampleUtcUs ? candidate : st.lastSampleUtcUs + 1;
       } else {
-        sampleUtcUs = Math.max(st.lastSampleUtcUs + 1000, nowUs - 100_000);
+        st.lastEspTsUs = espU32;
+        st.unwrappedEspUs = espU32;
+        st.clockOffsetUs = effectiveNowUs - st.unwrappedEspUs;
+        sampleUtcUs = Math.max(st.lastSampleUtcUs + 1, effectiveNowUs);
       }
-      st.lastEspTsUs = frame.espTsUs >>> 0;
       st.lastSampleUtcUs = sampleUtcUs;
     }
 
@@ -216,19 +239,20 @@ export class Hub {
     this.totalAccepted++;
 
     if (rawBuf && rawBuf.length > 0) {
-      this._fanoutAndReplicate(rawBuf, sourcePeerID, ttl);
+      this._fanoutAndReplicate(rawBuf, sourcePeerID, ttl, opts?.skipCoalescedSubs === true);
     }
     return true;
   }
 
-  _fanoutAndReplicate(rawBuf, sourcePeerID, ttl) {
+  _fanoutAndReplicate(rawBuf, sourcePeerID, ttl, skipCoalescedSubs = false) {
     // 1. Downstream real-time subscribers (/v1/mknet?role=subscriber)
     for (const sub of this.subscribers) {
       if (sub.closed) {
         this.subscribers.delete(sub);
         continue;
       }
-      // Drop frame if slow subscriber backs up (never block 100 Hz ingest!)
+      if (skipCoalescedSubs && sub._mknetCoalesce) continue;
+      // Drop frame if slow subscriber backs up (never block 100-120 Hz ingest!)
       if (sub.bufferedAmount > 512 * 1024) continue;
       sub.sendBinary(rawBuf);
     }
@@ -249,7 +273,24 @@ export class Hub {
     }
   }
 
-  addSubscriber(conn) {
+  /** Deliver a coalesced multi-frame binary chunk in 1 WS frame to ?coalesce=1 subscribers. */
+  fanoutCoalescedChunk(buffers) {
+    if (!buffers || buffers.length === 0 || this.subscribers.size === 0) return;
+    let chunk = null;
+    for (const sub of this.subscribers) {
+      if (sub.closed) {
+        this.subscribers.delete(sub);
+        continue;
+      }
+      if (!sub._mknetCoalesce) continue;
+      if (sub.bufferedAmount > 512 * 1024) continue;
+      if (!chunk) chunk = buffers.length === 1 ? buffers[0] : Buffer.concat(buffers);
+      sub.sendBinary(chunk);
+    }
+  }
+
+  addSubscriber(conn, { coalesce = false } = {}) {
+    conn._mknetCoalesce = Boolean(coalesce);
     this.subscribers.add(conn);
     conn.once('close', () => this.subscribers.delete(conn));
   }

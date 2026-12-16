@@ -10,22 +10,19 @@ export function formatStationHex(stationId) {
   return '0x' + (Number(stationId) >>> 0).toString(16).toUpperCase().padStart(8, '0');
 }
 
+function toUint8View(input) {
+  if (input instanceof ArrayBuffer) return new Uint8Array(input);
+  if (ArrayBuffer.isView(input)) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  return null;
+}
+
 /**
- * Decode a single 32+N byte Big-Endian MK-Net v2 MSG_SAMPLE binary frame.
- * Works with ArrayBuffer, Uint8Array, or Node Buffer.
+ * Decode a single 32+N byte Big-Endian MK-Net v2 binary frame.
  */
 export function decodeMknetBinaryFrame(input) {
-  let bytes;
-  if (input instanceof ArrayBuffer) {
-    bytes = new Uint8Array(input);
-  } else if (ArrayBuffer.isView(input)) {
-    bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
-  } else {
-    return null;
-  }
-  if (bytes.byteLength < MKNET_HDR_SIZE) return null;
+  const bytes = toUint8View(input);
+  if (!bytes || bytes.byteLength < MKNET_HDR_SIZE) return null;
   if (bytes[0] !== MKNET_MAGIC || (bytes[1] >> 4) !== MKNET_VERSION) return null;
-  const msgType = bytes[1] & 0x0f;
   const extraLen = bytes[3];
   if (MKNET_HDR_SIZE + extraLen !== bytes.byteLength) return null;
 
@@ -36,7 +33,7 @@ export function decodeMknetBinaryFrame(input) {
   const azUg = view.getInt32(28, false);
 
   return {
-    msgType,
+    msgType: bytes[1] & 0x0f,
     flags: bytes[2],
     extraLen,
     stationId,
@@ -51,8 +48,118 @@ export function decodeMknetBinaryFrame(input) {
 }
 
 /**
- * Build a Map keyed by uppercase station_hex (e.g. "0x4F20FA87") from stations-metadata.json.
+ * Decode 1 or more concatenated MK-Net v2 binary frames from a single WS message
+ * (supports both single 32-byte frames and ?coalesce=1 multi-frame chunks).
  */
+export function decodeMknetBinaryFrames(input) {
+  const bytes = toUint8View(input);
+  if (!bytes || bytes.byteLength < MKNET_HDR_SIZE) return [];
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const out = [];
+  let offset = 0;
+
+  while (offset + MKNET_HDR_SIZE <= bytes.byteLength) {
+    if (bytes[offset] !== MKNET_MAGIC || (bytes[offset + 1] >> 4) !== MKNET_VERSION) return [];
+    const extraLen = bytes[offset + 3];
+    const frameLen = MKNET_HDR_SIZE + extraLen;
+    if (offset + frameLen > bytes.byteLength) return [];
+
+    const stationId = view.getUint32(offset + 4, false);
+    const axUg = view.getInt32(offset + 20, false);
+    const ayUg = view.getInt32(offset + 24, false);
+    const azUg = view.getInt32(offset + 28, false);
+
+    out.push({
+      msgType: bytes[offset + 1] & 0x0f,
+      flags: bytes[offset + 2],
+      extraLen,
+      stationId,
+      stationHex: formatStationHex(stationId),
+      sessionId: view.getUint16(offset + 8, false),
+      statusFlags: view.getUint16(offset + 10, false),
+      seqNo: view.getUint32(offset + 12, false),
+      espTsUs: view.getUint32(offset + 16, false),
+      accelUg: [axUg, ayUg, azUg],
+      accelGal: [axUg * UG_TO_GAL, ayUg * UG_TO_GAL, azUg * UG_TO_GAL],
+    });
+    offset += frameLen;
+  }
+  return offset === bytes.byteLength ? out : [];
+}
+
+/**
+ * Causal minimum-delay PLL clock anchor for live browser streams.
+ * Guarantees strictly monotonic sample timestamps without ever drifting into the future.
+ */
+export class CausalClockAnchor {
+  constructor() {
+    this.reset();
+  }
+
+  reset() {
+    this.sessionId = null;
+    this.lastEspU32 = 0;
+    this.unwrappedEspMs = 0;
+    this.offsetMs = 0;
+    this.lastT = 0;
+    this.initialized = false;
+  }
+
+  seed(tMs, espU32 = null, sessionId = null) {
+    this.sessionId = sessionId;
+    this.lastT = tMs;
+    if (espU32 != null) {
+      this.lastEspU32 = espU32 >>> 0;
+      this.unwrappedEspMs = this.lastEspU32 / 1000;
+      this.offsetMs = tMs - this.unwrappedEspMs;
+      this.initialized = true;
+    } else {
+      this.initialized = false;
+    }
+  }
+
+  nextTimestamp(sessionId, espTsUs, nowMs, fallbackDtMs = 1000 / 120, batchRemainMs = 0) {
+    const espU32 = espTsUs >>> 0;
+    const effectiveNowMs = nowMs - (batchRemainMs > 0 && batchRemainMs < 60_000 ? batchRemainMs : 0);
+    if (!this.initialized || (this.sessionId !== null && this.sessionId !== sessionId)) {
+      this.sessionId = sessionId;
+      this.lastEspU32 = espU32;
+      this.unwrappedEspMs = espU32 / 1000;
+      this.offsetMs = effectiveNowMs - this.unwrappedEspMs;
+      const t = this.lastT > 0 ? Math.max(this.lastT + 0.001, effectiveNowMs) : effectiveNowMs;
+      this.lastT = t;
+      this.initialized = true;
+      return t;
+    }
+
+    this.sessionId = sessionId;
+    const dEspMs = ((espU32 - this.lastEspU32) >>> 0) / 1000;
+    this.lastEspU32 = espU32;
+
+    if (dEspMs > 0 && dEspMs < 300_000) {
+      this.unwrappedEspMs += dEspMs;
+      const observedOffset = effectiveNowMs - this.unwrappedEspMs;
+      if (observedOffset < this.offsetMs) {
+        this.offsetMs = observedOffset;
+      } else if (observedOffset - this.offsetMs > 30_000) {
+        this.offsetMs = observedOffset;
+      } else {
+        this.offsetMs += Math.min(0.002, observedOffset - this.offsetMs);
+      }
+      const candidate = this.unwrappedEspMs + this.offsetMs;
+      const t = candidate > this.lastT ? candidate : this.lastT + 0.001;
+      this.lastT = t;
+      return t;
+    }
+
+    this.unwrappedEspMs = espU32 / 1000;
+    this.offsetMs = effectiveNowMs - this.unwrappedEspMs;
+    const t = Math.max(this.lastT + fallbackDtMs, effectiveNowMs);
+    this.lastT = t;
+    return t;
+  }
+}
+
 export function buildMetadataMap(catalog) {
   const map = new Map();
   const list = Array.isArray(catalog?.stations) ? catalog.stations : Array.isArray(catalog) ? catalog : [];
@@ -68,14 +175,9 @@ export function buildMetadataMap(catalog) {
   return map;
 }
 
-/**
- * Convert MK-Net v2 GET /v1/stations snapshot array + optional metadata catalog
- * into the UI station list format.
- */
 export function normalizeV2Stations(snapshots, metadataMap = new Map(), tracker = null, now = Date.now()) {
   const byHex = new Map();
 
-  // Include catalog stations first so registered stations still show as offline if disconnected
   for (const [hex, meta] of metadataMap) {
     byHex.set(hex, {
       id: hex,
@@ -162,14 +264,10 @@ export function normalizeV2Stations(snapshots, metadataMap = new Map(), tracker 
   return [...byHex.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
-/**
- * Convert MK-Net v2 GET /v1/waveform response into [{ seq, t: epochMs, p: [xGal, yGal, zGal] }].
- * Reconstructs monotonic sub-batch timestamps when multiple samples share the same ServerUTCUs.
- */
 export function normalizeV2Waveform(wfJson, sampleRate = 120) {
   const samples = Array.isArray(wfJson?.samples) ? wfJson.samples : [];
   const dtMs = 1000 / (sampleRate > 0 ? sampleRate : 120);
-  const out = [];
+  const out = new Array(samples.length);
   let prevSeq = null;
   let prevEsp = null;
   let prevT = 0;
@@ -192,7 +290,7 @@ export function normalizeV2Waveform(wfJson, sampleRate = 120) {
     prevSeq = seq;
     prevEsp = esp;
     prevT = t;
-    out.push({
+    out[i] = {
       seq,
       esp,
       t,
@@ -201,14 +299,13 @@ export function normalizeV2Waveform(wfJson, sampleRate = 120) {
         (s.AccelYUg || 0) * UG_TO_GAL,
         (s.AccelZUg || 0) * UG_TO_GAL,
       ],
-    });
+    };
   }
   return out;
 }
 
 /**
- * Client-side rolling 60-second JMA seismic intensity & gravity-removed PGA tracker
- * fed by MK-Net v2 /v1/waveform history and live /v1/mknet?role=subscriber binary frames.
+ * Zero-GC O(1) Float32Array ring-buffered JMA seismic intensity & gravity-removed PGA tracker.
  */
 export class ClientIntensityTracker {
   constructor() {
@@ -216,12 +313,22 @@ export class ClientIntensityTracker {
   }
 
   _getState(stationHex, sampleRate = 120, rangeG = 2) {
+    const rate = sampleRate > 0 ? sampleRate : 120;
+    const cap = Math.round(rate * 60);
     let st = this.states.get(stationHex);
-    if (!st) {
+    if (!st || st.cap !== cap) {
       st = {
-        sampleRate,
-        rangeG,
-        samples: [],
+        sampleRate: rate,
+        rangeG: rangeG || 2,
+        cap,
+        x: new Float32Array(cap),
+        y: new Float32Array(cap),
+        z: new Float32Array(cap),
+        head: 0,
+        count: 0,
+        sumX: 0,
+        sumY: 0,
+        sumZ: 0,
         lastSampleAt: 0,
         lastCalculatedAt: 0,
         result: null,
@@ -230,32 +337,57 @@ export class ClientIntensityTracker {
       };
       this.states.set(stationHex, st);
     } else {
-      st.sampleRate = sampleRate || st.sampleRate;
       st.rangeG = rangeG || st.rangeG;
     }
     return st;
   }
 
+  _append(st, ax, ay, az) {
+    if (st.count === st.cap) {
+      st.sumX -= st.x[st.head];
+      st.sumY -= st.y[st.head];
+      st.sumZ -= st.z[st.head];
+    } else {
+      st.count++;
+    }
+    st.x[st.head] = ax;
+    st.y[st.head] = ay;
+    st.z[st.head] = az;
+    st.sumX += ax;
+    st.sumY += ay;
+    st.sumZ += az;
+    st.head = (st.head + 1) % st.cap;
+  }
+
   seedFromWaveform(stationHex, points, sampleRate = 120, rangeG = 2) {
     if (!Array.isArray(points) || points.length === 0) return;
     const st = this._getState(stationHex, sampleRate, rangeG);
-    const maxLen = Math.round(st.sampleRate * 60);
-    st.samples = points.slice(-maxLen).map((pt) => pt.p);
+    st.head = 0;
+    st.count = 0;
+    st.sumX = 0;
+    st.sumY = 0;
+    st.sumZ = 0;
+    const start = Math.max(0, points.length - st.cap);
+    for (let i = start; i < points.length; i++) {
+      const p = points[i].p;
+      this._append(st, p[0], p[1], p[2]);
+    }
     st.lastSampleAt = points[points.length - 1].t;
     this._recompute(st, Date.now(), true);
   }
 
   pushSample(stationHex, accelGal, timestampMs = Date.now(), sampleRate = 120, rangeG = 2) {
     const st = this._getState(stationHex, sampleRate, rangeG);
-    const maxLen = Math.round(st.sampleRate * 60);
-    st.samples.push(accelGal);
-    if (st.samples.length > maxLen) {
-      st.samples.splice(0, st.samples.length - maxLen);
-    }
+    this._append(st, accelGal[0], accelGal[1], accelGal[2]);
     st.lastSampleAt = timestampMs;
     const clipLimit = st.rangeG * 980.665 * 0.98;
-    if (accelGal.some((v) => Math.abs(v) >= clipLimit)) st.clipped = true;
-
+    if (
+      Math.abs(accelGal[0]) >= clipLimit ||
+      Math.abs(accelGal[1]) >= clipLimit ||
+      Math.abs(accelGal[2]) >= clipLimit
+    ) {
+      st.clipped = true;
+    }
     if (timestampMs - st.lastCalculatedAt >= 1000) {
       this._recompute(st, timestampMs, false);
     }
@@ -263,37 +395,40 @@ export class ClientIntensityTracker {
 
   _recompute(st, now, force) {
     if (!force && now - st.lastCalculatedAt < 900) return;
-    const n = st.samples.length;
+    const n = st.count;
     if (n === 0) return;
-    const means = [0, 0, 0];
-    for (let i = 0; i < n; i++) {
-      means[0] += st.samples[i][0];
-      means[1] += st.samples[i][1];
-      means[2] += st.samples[i][2];
-    }
-    means[0] /= n;
-    means[1] /= n;
-    means[2] /= n;
 
-    // Gravity-removed PGA over the most recent ~1 second
-    const recentStart = Math.max(0, n - Math.round(st.sampleRate));
+    const mx = st.sumX / n;
+    const my = st.sumY / n;
+    const mz = st.sumZ / n;
+
+    const recentN = Math.min(n, Math.round(st.sampleRate));
     let maxPga = 0;
     const clipLimit = st.rangeG * 980.665 * 0.98;
     let clipped = false;
-    for (let i = recentStart; i < n; i++) {
-      const p = st.samples[i];
-      if (Math.abs(p[0]) >= clipLimit || Math.abs(p[1]) >= clipLimit || Math.abs(p[2]) >= clipLimit) {
+    for (let k = 1; k <= recentN; k++) {
+      const idx = (st.head - k + st.cap) % st.cap;
+      const vx = st.x[idx];
+      const vy = st.y[idx];
+      const vz = st.z[idx];
+      if (Math.abs(vx) >= clipLimit || Math.abs(vy) >= clipLimit || Math.abs(vz) >= clipLimit) {
         clipped = true;
       }
-      const mag = Math.hypot(p[0] - means[0], p[1] - means[1], p[2] - means[2]);
+      const mag = Math.hypot(vx - mx, vy - my, vz - mz);
       if (mag > maxPga) maxPga = mag;
     }
     st.pgaGal = maxPga;
     st.clipped = clipped;
 
     if (n >= st.sampleRate * 5) {
+      const ordered = new Array(n);
+      const start = (st.head - n + st.cap) % st.cap;
+      for (let i = 0; i < n; i++) {
+        const idx = (start + i) % st.cap;
+        ordered[i] = [st.x[idx], st.y[idx], st.z[idx]];
+      }
       try {
-        st.result = calculateIntensity(st.samples, st.sampleRate);
+        st.result = calculateIntensity(ordered, st.sampleRate);
       } catch {
         // insufficient samples
       }
@@ -305,13 +440,13 @@ export class ClientIntensityTracker {
     const st = this.states.get(stationHex);
     if (!st) return null;
     const online = now - st.lastSampleAt < 10000;
-    const windowSeconds = st.samples.length / st.sampleRate;
+    const windowSeconds = st.count / st.sampleRate;
     return {
       online,
       intensity: st.result?.intensity ?? null,
       class: st.result?.class ?? null,
       pgaGal: st.pgaGal,
-      ready: st.samples.length >= st.sampleRate * 60,
+      ready: st.count >= st.cap,
       clipped: st.clipped,
       windowSeconds,
       lastSampleAt: st.lastSampleAt,

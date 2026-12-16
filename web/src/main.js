@@ -1,7 +1,7 @@
 import './navigation.js';
 import L from 'leaflet';
 import {apiUrl,websocketUrl} from './endpoints.js';
-import {MSG_SAMPLE,ClientIntensityTracker,buildMetadataMap,decodeMknetBinaryFrame,normalizeV2Stations,normalizeV2Waveform} from './v2-client.js';
+import {MSG_SAMPLE,CausalClockAnchor,ClientIntensityTracker,buildMetadataMap,decodeMknetBinaryFrames,normalizeV2Stations,normalizeV2Waveform} from './v2-client.js';
 import './style.css';
 import { p2pScale, locatePoints, validCoordinate } from './earthquake.js';
 import {rememberEvent,eventKey,activeWarnings,eventText,historyUrl} from './p2p.js';
@@ -44,7 +44,7 @@ function renderStations(incoming){
   selected=stations.some(s=>s.id===selected)?selected:stations[0]?.id;
   select.value=selected||'';
   renderMarkers();
-  if(old!==select.value){points=[];lastWaveAt=0;lastLiveSession=null;lastLiveSeq=null;lastLiveEspUs=null;lastLiveT=0;drawWave();void loadWave();}renderStatus();
+  if(old!==select.value){points=[];lastWaveAt=0;liveClock.reset();drawWave();void loadWave();}renderStatus();
 }
 function renderMarkers(){
   for(const s of stations){
@@ -58,7 +58,7 @@ function renderMarkers(){
   }
   $('station-count').textContent=`${stations.filter(s=>s.status.online&&Date.now()-(s.status.lastSampleAt||0)<10000).length} / ${stations.length} 地点 稼働`;
 }
-function choose(id,pan=false){selected=id;localStorage.setItem('mk-station',id);$('station-select').value=id;points=[];lastWaveAt=0;lastLiveSession=null;lastLiveSeq=null;lastLiveEspUs=null;lastLiveT=0;panels.open('station');$('station-content').scrollTop=0;if(pan){showLive(false);const s=stations.find(s=>s.id===id);if(s&&Number.isFinite(s.latitude)&&Number.isFinite(s.longitude))fitMap([[s.latitude,s.longitude]],9);}void loadWave();renderStatus();if(matchMedia('(max-width: 1099px)').matches)$('station-sidebar').scrollIntoView({block:'start'});}
+function choose(id,pan=false){selected=id;localStorage.setItem('mk-station',id);$('station-select').value=id;points=[];lastWaveAt=0;liveClock.reset();panels.open('station');$('station-content').scrollTop=0;if(pan){showLive(false);const s=stations.find(s=>s.id===id);if(s&&Number.isFinite(s.latitude)&&Number.isFinite(s.longitude))fitMap([[s.latitude,s.longitude]],9);}void loadWave();renderStatus();if(matchMedia('(max-width: 1099px)').matches)$('station-sidebar').scrollIntoView({block:'start'});}
 $('station-select').onchange=e=>choose(e.target.value,true);
 function renderMetadata(s){
   const entries=[['地点名',s?.name],['地域・地点',s?.locationLabel],['地盤増幅率',s?.groundAmplification],['増幅率の出典',s?.groundAmplificationSource],['センサー型番',s?.sensor.model],['測定範囲',s?.sensor.rangeG==null?null:'±'+s.sensor.rangeG+' g'],['サンプルレート',s?.sampleRate==null?null:s.sampleRate+' Hz'],['分解能',s?.sensor.resolutionBits==null?null:s.sensor.resolutionBits+' bit'],['ノイズ密度',s?.sensor.noiseDensityUgSqrtHz==null?null:s.sensor.noiseDensityUgSqrtHz+' µg/√Hz'],['加速度精度',s?.sensor.accuracyMg==null?null:s.sensor.accuracyMg+' mg'],['仕様の補足',s?.sensor.specificationNote],['設置・校正状況',s?.installation],['備考',s?.notes]];
@@ -99,10 +99,8 @@ async function loadWave(){
     for(const pt of points)merged.set(pt.seq!=null?`s:${pt.seq}`:`t:${pt.t}`,pt);
     points=[...merged.values()].sort((a,b)=>a.t-b.t);
     const tail=points[points.length-1];
-    if(tail&&lastLiveSeq===null&&tail.seq!=null){
-      lastLiveSeq=tail.seq;
-      lastLiveEspUs=tail.esp??null;
-      lastLiveT=tail.t;
+    if(tail&&!liveClock.initialized){
+      liveClock.seed(tail.t,tail.esp??null,null);
     }
     trimWave();drawWave();renderStatus();
   }catch{/* Live data continues when available. */}
@@ -110,56 +108,57 @@ async function loadWave(){
 function trimWave(){
   const latest=points[points.length-1]?.t||Date.now();
   const cutoff=Math.min(Date.now(),latest)-32000;
-  points=points.filter(p=>p.t>cutoff).slice(-7200);
+  if(points.length>0&&points[0].t<=cutoff){
+    let lo=0,hi=points.length;
+    while(lo<hi){const mid=(lo+hi)>>1;if(points[mid].t<=cutoff)lo=mid+1;else hi=mid;}
+    if(lo>0)points.splice(0,lo);
+  }
+  if(points.length>7200)points.splice(0,points.length-7200);
 }
-let lastStationRefresh=0,lastLiveSession=null,lastLiveSeq=null,lastLiveEspUs=null,lastLiveT=0;
+const liveClock=new CausalClockAnchor();
+let lastStationRefresh=0;
 function connect(){
   socket=new WebSocket(websocketUrl);
   socket.binaryType='arraybuffer';
   socket.onopen=()=>{$('connection').textContent='ライブ接続 (MK-Net v2)';$('connection-dot').style.background='#197a4b';void loadStations().then(()=>loadWave());};
   socket.onmessage=e=>{
     if(!(e.data instanceof ArrayBuffer))return;
-    const frame=decodeMknetBinaryFrame(e.data);
-    if(!frame||frame.msgType!==MSG_SAMPLE)return;
+    const frames=decodeMknetBinaryFrames(e.data);
+    if(frames.length===0)return;
     const now=Date.now();
-    const s=stations.find(x=>x.id===frame.stationHex);
-    const rate=s?.sampleRate||120;
-    const dtMs=1000/rate;
-    tracker.pushSample(frame.stationHex,frame.accelGal,now,rate,s?.sensor?.rangeG||2);
-    if(s){
-      const summary=tracker.summary(frame.stationHex,now);
-      if(summary)s.status={...s.status,...summary,online:true};
-    }else if(now-lastStationRefresh>3000){
-      lastStationRefresh=now;
-      void loadStations();
+    let updatedSelected=false;
+    let lastSelectedEsp=null;
+    const touchedStations=new Set();
+    for(let i=frames.length-1;i>=0;i--){
+      const f=frames[i];
+      if(f.msgType===MSG_SAMPLE&&f.stationHex===selected){lastSelectedEsp=f.espTsUs>>>0;break;}
     }
-    if(frame.stationHex===selected){
-      let t=now-100;
-      const sameSession=lastLiveSession===null||lastLiveSession===frame.sessionId;
-      if(sameSession&&lastLiveT>0){
-        let step=0;
-        if(lastLiveEspUs!==null){
-          const dEspMs=(((frame.espTsUs>>>0)-(lastLiveEspUs>>>0))>>>0)/1000;
-          if(dEspMs>0&&dEspMs<15000)step=dEspMs;
-        }
-        if(step===0&&lastLiveSeq!==null){
-          const ds=(frame.seqNo-lastLiveSeq)>>>0;
-          if(ds>0&&ds<1800)step=ds*dtMs;
-        }
-        if(step>0){
-          if(lastLiveT+step>now)step=Math.max(1,step-0.5);
-          t=lastLiveT+step;
-          if(now-t>15000)t=now-100;
-        }
+    for(let i=0;i<frames.length;i++){
+      const frame=frames[i];
+      if(frame.msgType!==MSG_SAMPLE)continue;
+      const s=stations.find(x=>x.id===frame.stationHex);
+      const rate=s?.sampleRate||120;
+      const dtMs=1000/rate;
+      tracker.pushSample(frame.stationHex,frame.accelGal,now,rate,s?.sensor?.rangeG||2);
+      if(s){
+        touchedStations.add(s);
+      }else if(now-lastStationRefresh>3000){
+        lastStationRefresh=now;
+        void loadStations();
       }
-      lastLiveSession=frame.sessionId;
-      lastLiveSeq=frame.seqNo;
-      lastLiveEspUs=frame.espTsUs>>>0;
-      lastLiveT=t;
-      points.push({seq:frame.seqNo,esp:frame.espTsUs>>>0,t,p:frame.accelGal});
-      lastWaveAt=now;
-      scheduleDraw();
+      if(frame.stationHex===selected){
+        const batchRemainMs=lastSelectedEsp!=null?((lastSelectedEsp-(frame.espTsUs>>>0))>>>0)/1000:0;
+        const t=liveClock.nextTimestamp(frame.sessionId,frame.espTsUs,now,dtMs,batchRemainMs);
+        points.push({seq:frame.seqNo,esp:frame.espTsUs>>>0,t,p:frame.accelGal});
+        lastWaveAt=now;
+        updatedSelected=true;
+      }
     }
+    for(const s of touchedStations){
+      const summary=tracker.summary(s.id,now);
+      if(summary)s.status={...s.status,...summary,online:true};
+    }
+    if(updatedSelected)scheduleDraw();
   };
   socket.onclose=()=>{$('connection').textContent='切断 · 再接続中';$('connection-dot').style.background='#666666';renderStatus();setTimeout(connect,3000);};
   socket.onerror=()=>socket.close();
@@ -177,17 +176,80 @@ async function loadStations(){
   }
 }
 setInterval(()=>{void loadStations();},5000);
+let lastCanvasW=0,lastCanvasH=0,lastCanvasDpr=0,lastWaveNote='';
 function drawWave(){
-  const canvas=$('waveform'),ratio=devicePixelRatio||1,w=canvas.clientWidth,h=canvas.clientHeight;canvas.width=w*ratio;canvas.height=h*ratio;const ctx=canvas.getContext('2d');ctx.scale(ratio,ratio);ctx.clearRect(0,0,w,h);
+  const canvas=$('waveform'),ratio=devicePixelRatio||1,w=canvas.clientWidth,h=canvas.clientHeight;
   if(w<=0||h<=24)return;
+  if(w!==lastCanvasW||h!==lastCanvasH||ratio!==lastCanvasDpr){
+    canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);
+    lastCanvasW=w;lastCanvasH=h;lastCanvasDpr=ratio;
+  }
+  const ctx=canvas.getContext('2d');
+  ctx.setTransform(ratio,0,0,ratio,0,0);
+  ctx.clearRect(0,0,w,h);
   const plotHeight=h-24;
-  ctx.strokeStyle='#cccccc';ctx.lineWidth=.5;for(let x=0;x<=w;x+=w/6){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,plotHeight);ctx.stroke();}
-  for(let a=0;a<3;a++){const mid=(a+.5)*plotHeight/3;ctx.beginPath();ctx.moveTo(0,mid);ctx.lineTo(w,mid);ctx.stroke();}
+  ctx.strokeStyle='#cccccc';ctx.lineWidth=.5;
+  ctx.beginPath();
+  for(let x=0;x<=w;x+=w/6){ctx.moveTo(x,0);ctx.lineTo(x,plotHeight);}
+  for(let a=0;a<3;a++){const mid=(a+.5)*plotHeight/3;ctx.moveTo(0,mid);ctx.lineTo(w,mid);}
+  ctx.stroke();
   ctx.fillStyle='#666666';ctx.font='14px sans-serif';ctx.fillText('−30秒',0,h-2);ctx.textAlign='right';ctx.fillText('現在',w,h-2);ctx.textAlign='left';
-  if(!points.length){ctx.fillStyle='#666666';ctx.font='16px sans-serif';ctx.fillText('波形データ待機中',w/2-64,plotHeight/2);return;}
-  const now=Math.max(Date.now()-250,points[points.length-1]?.t||Date.now()),means=[0,1,2].map(a=>points.reduce((s,p)=>s+p.p[a],0)/points.length);const max=Math.max(.1,...points.flatMap(p=>p.p.map((v,a)=>Math.abs(v-means[a]))));
-  ['#0017c1','#197a4b','#6f23d0'].forEach((c,a)=>{ctx.strokeStyle=c;ctx.lineWidth=1.5;ctx.setLineDash([[],[6,3],[2,3]][a]);ctx.beginPath();let prev=null;for(const point of points){const x=(point.t-(now-30000))/30000*w,y=(a+.5)*plotHeight/3-(point.p[a]-means[a])/max*(plotHeight/3*.4);const seqGap=prev&&prev.seq!=null&&point.seq!=null&&((point.seq-prev.seq)>>>0)>2;if(!prev||seqGap||point.t-prev.t>1000)ctx.moveTo(x,y);else ctx.lineTo(x,y);prev=point;}ctx.stroke();});ctx.setLineDash([]);
-  $('wave-note').textContent=`単位 gal · 各軸の平均値を除去 · ±${max.toFixed(2)} gal`;
+  const n=points.length;
+  if(!n){ctx.fillStyle='#666666';ctx.font='16px sans-serif';ctx.fillText('波形データ待機中',w/2-64,plotHeight/2);return;}
+  const endT=Math.max(Date.now()-250,points[n-1].t);
+  const startT=endT-30000;
+  // Single zero-allocation pass for 3-axis means and max gravity-removed amplitude
+  let sx=0,sy=0,sz=0;
+  for(let i=0;i<n;i++){const p=points[i].p;sx+=p[0];sy+=p[1];sz+=p[2];}
+  const mx=sx/n,my=sy/n,mz=sz/n;
+  let max=0.1;
+  for(let i=0;i<n;i++){
+    const p=points[i].p;
+    const dx=Math.abs(p[0]-mx),dy=Math.abs(p[1]-my),dz=Math.abs(p[2]-mz);
+    if(dx>max)max=dx;if(dy>max)max=dy;if(dz>max)max=dz;
+  }
+  const means=[mx,my,mz],colorsAxis=['#0017c1','#197a4b','#6f23d0'],dashes=[[],[6,3],[2,3]];
+  const scaleX=w/30000,ampScale=(plotHeight/3)*0.4/max;
+  for(let a=0;a<3;a++){
+    const mid=(a+0.5)*plotHeight/3,mean=means[a];
+    ctx.strokeStyle=colorsAxis[a];ctx.lineWidth=1.5;ctx.setLineDash(dashes[a]);
+    ctx.beginPath();
+    let prev=null,pxCol=-1,minV=Infinity,maxV=-Infinity,hasCol=false;
+    const flushCol=()=>{
+      if(!hasCol)return;
+      const yMin=mid-minV*ampScale,yMax=mid-maxV*ampScale;
+      ctx.lineTo(pxCol,yMin);
+      if(yMax!==yMin)ctx.lineTo(pxCol,yMax);
+      hasCol=false;minV=Infinity;maxV=-Infinity;
+    };
+    for(let i=0;i<n;i++){
+      const point=points[i];
+      if(point.t<startT-100){prev=point;continue;}
+      const x=(point.t-startT)*scaleX;
+      const col=Math.floor(x);
+      const val=point.p[a]-mean;
+      const seqGap=prev&&prev.seq!=null&&point.seq!=null&&((point.seq-prev.seq)>>>0)>2;
+      const isBreak=!prev||seqGap||point.t-prev.t>1000;
+      if(isBreak){
+        flushCol();
+        ctx.moveTo(x,mid-val*ampScale);
+        pxCol=col;minV=val;maxV=val;hasCol=true;
+      }else if(col===pxCol){
+        if(val<minV)minV=val;
+        if(val>maxV)maxV=val;
+        hasCol=true;
+      }else{
+        flushCol();
+        pxCol=col;minV=val;maxV=val;hasCol=true;
+      }
+      prev=point;
+    }
+    flushCol();
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  const note=`単位 gal · 各軸の平均値を除去 · ±${max.toFixed(2)} gal`;
+  if(note!==lastWaveNote){lastWaveNote=note;$('wave-note').textContent=note;}
 }
 new ResizeObserver(drawWave).observe($('waveform'));setInterval(()=>{trimWave();drawWave();},1000);
 const events=new Map();

@@ -114,9 +114,11 @@ test('O(1) 64-bit deduplication & session reboot reset', () => {
   assert.equal(st.accepted, 5);
   assert.equal(st.duped, 2);
 
-  // Burst arrival of 60 samples in 1ms must keep strictly monotonic ServerUTCUs (0 backwards/zero dt)
+  // Burst arrival of 600 samples in <2ms must keep strictly monotonic ServerUTCUs
+  // and never overshoot into the future (>5ms ahead of Date.now()).
   const h2 = new Hub({ nodeID: 'burst-clock-test' });
-  for (let i = 1; i <= 60; i++) {
+  const batchLastEspUs = 1_000_000 + 600 * 8333;
+  for (let i = 1; i <= 600; i++) {
     const raw = encodeMKNet({
       msgType: MSG_SAMPLE,
       stationID: 0x4d4b0099,
@@ -125,13 +127,43 @@ test('O(1) 64-bit deduplication & session reboot reset', () => {
       espTsUs: 1_000_000 + i * 8333,
       accelZUg: 1000000,
     });
-    h2.ingest(decodeMKNet(raw), raw, 'wss', 0, 4);
+    h2.ingest(decodeMKNet(raw), raw, 'wss', 0, 4, { batchLastEspUs });
   }
-  const wf = h2.recentWaveform(0x4d4b0099, 60);
-  assert.equal(wf.length, 60);
+  const wf = h2.recentWaveform(0x4d4b0099, 600);
+  assert.equal(wf.length, 600);
   for (let i = 1; i < wf.length; i++) {
     assert.ok(wf[i].ServerUTCUs > wf[i - 1].ServerUTCUs, `sample ${i} timestamp went backwards or equal`);
   }
+  assert.ok(
+    wf[wf.length - 1].ServerUTCUs <= Date.now() * 1000 + 5000,
+    `burst clock overshot future: ${wf[wf.length - 1].ServerUTCUs} > ${Date.now() * 1000}`
+  );
+  // Multi-chunk catch-up burst (50 chunks x 12 samples arriving in 1ms) also must not drift >5ms into future
+  const h3 = new Hub({ nodeID: 'multi-chunk-burst-test' });
+  for (let c = 0; c < 50; c++) {
+    const chunkLastEsp = 2_000_000 + ((c + 1) * 12) * 8333;
+    for (let j = 1; j <= 12; j++) {
+      const seq = c * 12 + j;
+      const raw = encodeMKNet({
+        msgType: MSG_SAMPLE,
+        stationID: 0x4d4b009a,
+        sessionID: 1,
+        seqNo: seq,
+        espTsUs: 2_000_000 + seq * 8333,
+        accelZUg: 1000000,
+      });
+      h3.ingest(decodeMKNet(raw), raw, 'wss', 0, 4, { batchLastEspUs: chunkLastEsp });
+    }
+  }
+  const wf3 = h3.recentWaveform(0x4d4b009a, 600);
+  assert.equal(wf3.length, 600);
+  for (let i = 1; i < wf3.length; i++) {
+    assert.ok(wf3[i].ServerUTCUs > wf3[i - 1].ServerUTCUs, `chunk burst sample ${i} not strictly monotonic`);
+  }
+  assert.ok(
+    wf3[wf3.length - 1].ServerUTCUs <= Date.now() * 1000 + 5000,
+    `multi-chunk burst overshot future by ${(wf3[wf3.length - 1].ServerUTCUs - Date.now() * 1000) / 1000} ms`
+  );
 });
 
 test('3-node Node.js Method-B gossip mesh, live push, /v1/waveform, and seed outage failover', async () => {

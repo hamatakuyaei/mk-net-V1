@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MSG_SAMPLE,
+  CausalClockAnchor,
   buildMetadataMap,
   decodeMknetBinaryFrame,
+  decodeMknetBinaryFrames,
   normalizeV2Stations,
   normalizeV2Waveform,
   ClientIntensityTracker,
@@ -88,4 +90,49 @@ test('Web v2 client normalizes /v1/waveform and computes client-side JMA intensi
   assert.equal(summary.online, true);
   assert.ok(typeof summary.intensity === 'number' && summary.intensity > 2.0);
   assert.ok(summary.pgaGal > 90 && summary.pgaGal < 105, `expected ~98 gal gravity-removed PGA, got ${summary.pgaGal}`);
+});
+
+test('Web v2 client decodes coalesced multi-frame binary chunk and CausalClockAnchor never drifts into future', () => {
+  const parts = Array.from({ length: 12 }, (_, i) => new Uint8Array(makeFrame({ seqNo: i + 1, espTsUs: (i + 1) * 8333 })));
+  const merged = new Uint8Array(12 * 32);
+  parts.forEach((p, i) => merged.set(p, i * 32));
+  const frames = decodeMknetBinaryFrames(merged.buffer);
+  assert.equal(frames.length, 12);
+  assert.equal(frames[0].seqNo, 1);
+  assert.equal(frames[11].seqNo, 12);
+
+  // Simulate 13.5s gap + 12-frame burst: clock must stay strictly monotonic and never jump into future
+  const clock = new CausalClockAnchor();
+  let t0 = clock.nextTimestamp(1, 1_000_000, 100_000);
+  let tPrev = t0;
+  // Normal 120 Hz for 10 frames
+  for (let i = 1; i <= 10; i++) {
+    const now = 100_000 + i * 8.333;
+    const t = clock.nextTimestamp(1, 1_000_000 + i * 8333, now);
+    assert.ok(t > tPrev);
+    assert.ok(t <= now + 5);
+    tPrev = t;
+  }
+  // 13.5s gap arrives at now = 113_600
+  const afterGapNow = 113_600;
+  const tAfterGap = clock.nextTimestamp(1, 1_000_000 + 10 * 8333 + 13_500_000, afterGapNow);
+  assert.ok(tAfterGap > tPrev);
+  assert.ok(tAfterGap <= afterGapNow + 5, `clock drifted into future: ${tAfterGap} > ${afterGapNow}`);
+
+  // Batch-aware initial anchoring + 600-sample catch-up burst must never drift >2ms into future
+  const burstClock = new CausalClockAnchor();
+  const baseNow = 200_000;
+  let lastT = 0;
+  for (let c = 0; c < 50; c++) {
+    const chunkLastEsp = 5_000_000 + ((c + 1) * 12) * 8333;
+    for (let j = 1; j <= 12; j++) {
+      const seq = c * 12 + j;
+      const esp = 5_000_000 + seq * 8333;
+      const remMs = ((chunkLastEsp - esp) >>> 0) / 1000;
+      const t = burstClock.nextTimestamp(1, esp, baseNow, 1000 / 120, remMs);
+      if (lastT > 0) assert.ok(t > lastT, `non-monotonic t at seq ${seq}`);
+      lastT = t;
+    }
+  }
+  assert.ok(lastT <= baseNow + 2, `burst overshot future: ${lastT} > ${baseNow}`);
 });

@@ -69,11 +69,12 @@ NODE_ID=mknet-2 SEED_URL=wss://node1.example.com/v1/mknet PUBLIC_URL=wss://node2
 1. **リポジトリ構成の整理**:
    - MK-Net v2（Go インジェスト `server/`・RAM バッファ型 Parquet アーカイバ `archiver/`・Docker/systemd `deploy/`・C99 コア `include/`, `src/`・サンプル `examples/`）をリポジトリルートへ昇格し、旧版 Node.js/Workers/Web UI 一式を `legacy-v1/` へ整理済み。
 2. **実機検証済み ESP32 ファームウェア（LSM6DSV16XTR + OLED + WSS Binary）**:
-   - `legacy-v1/firmware/mk-net/` および `examples/esp32_arduino/mknet_esp32_lsm6dsv16x/` に、120 Hz FIFO＋ST AN5763 タイムスタンプ補間・12 サンプル連結送信（384 B / 100 ms 周期）・64 スロット静的リプレイバッファ・ルート CA 検証・方法 B NVS 永続化・ゼロヒープ OLED 震度表示を備えた実機ファームウェアを配置済み。
+   - `legacy-v1/firmware/mk-net/` および `examples/esp32_arduino/mknet_esp32_lsm6dsv16x/` に、120 Hz FIFO＋ST AN5763 タイムスタンプ補間・通常 12 サンプル（384 B / 100 ms 周期）および遅延回復時 24 サンプル（768 B）適応連結送信・256 スロット静的リプレイバッファ・20 秒アプリ層 `MKNET_MSG_ACK` ウォッチドッグ（`WebSocketsClient::enableHeartbeat` の TLS バースト誤切断を廃止）・ルート CA 検証・方法 B NVS 永続化・ゼロヒープ OLED 震度表示を備えた実機ファームウェアを配置済み。
    - Go 版 `server/internal/transport/ws_ingest.go` も連結マルチフレーム（最大 4096 B）デコードに対応済みのため、同一 ESP32 ファームウェアが Node.js 版・Go 版のどちらにもそのまま接続可能。
-3. **独立 `web/` パッケージの MK-Net v2 参照系対応 & `server-node/` への完全移行**:
+3. **独立 `web/` パッケージの MK-Net v2 参照系対応 & `server-node/` への完全移行・低遅延最適化**:
    - Windows 常駐サーバーは `legacy-v1/` からゼロ依存 Node.js 版 `server-node/`（`deploy/run-node.mjs` + `deploy/keep-node-running.ps1`）へ完全移行済み。
-   - Web UI をリポジトリルート直下の `web/`（`web/src/v2-client.js`, `main.js`, `endpoints.js`, `intensity.js`, `public/stations-metadata.json`, `wrangler.jsonc`）として `legacy-v1/` から独立させ、MK-Net v2 API（`GET /v1/stations`, `GET /v1/waveform`, `WS /v1/mknet?role=subscriber` バイナリ購読＋ブラウザー側 JMA 計測震度計算）へ切り替え済み。
+   - `server-node/` は直近 60 秒 @ 120 Hz 対応の **7,200 サンプル波形リングバッファ**、ESP32 `esp_ts_us` に基づく**バッチ対応・因果最小遅延 PLL タイムスタンプ補正**（逆行ゼロ・未来ドリフトゼロ）、および Web 向け連結バイナリ配信 **`WS /v1/mknet?role=subscriber&coalesce=1`**（10 msg/s・12 フレーム連結、既存の無連結 `?role=subscriber` とは完全後方互換）を実装。
+   - Web UI をリポジトリルート直下の `web/`（`web/src/v2-client.js`, `main.js`, `endpoints.js`, `intensity.js`, `public/stations-metadata.json`, `wrangler.jsonc`）として `legacy-v1/` から独立させ、MK-Net v2 API（`GET /v1/stations`, `GET /v1/waveform?seconds=60`, `WS /v1/mknet?role=subscriber&coalesce=1`）＋クライアント側 `CausalClockAnchor`・O(1) `Float32Array` リングバッファ計測震度計算・ピクセル単位 min/max エンベロープ Canvas 描画へ最適化済み。
 
 ---
 
